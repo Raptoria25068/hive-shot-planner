@@ -3,7 +3,7 @@ import { IN } from "./season.js";
 import { buildCtx, evalCell, canStand, gridPts, levelOf } from "./solve.js";
 import { spotDetail, insideTrace, biggestError } from "./detail.js";
 import { calibrate } from "./fit.js";
-import { AT, ERRORS, PER, WHYS } from "./table.js";
+import { ERRORS, PER, WHYS } from "./table.js";
 
 
 const kept = new Map();
@@ -25,7 +25,7 @@ const answer = {
     }
     return out;
   },
-  spot: ({ P, x, y, quick }) => spotDetail(ctx(P), x, y, { quick }),
+  spot: ({ P, x, y }) => spotDetail(ctx(P), x, y),
   inside: ({ P, x, y }) => insideTrace(ctx(P), x, y),
   /* Share of the field at each level, and the chance at one spot, for one value of a setting. */
   tryValue({ P, x, y, step }) {

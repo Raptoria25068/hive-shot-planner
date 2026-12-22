@@ -46,9 +46,11 @@ export function between({ xs, n, v }, x, y) {
   for (const [a, b, k] of [[i, j, (1 - u) * (1 - w)], [i + 1, j, u * (1 - w)], [i, j + 1, (1 - u) * w], [i + 1, j + 1, u * w]]) { const q = v[b * n + a]; if (q === q && k > 0) { sum += k * q; all += k; } }
   return all ? sum / all : NaN;
 }
+/* The map that stands for the ball picked. Right after a change, the maps on show can still be the old ball's. */
+export const oneMap = maps => maps[state.vals.ball] || maps.pollen || Object.values(maps)[0];
 /* The numbers a steps layer shows. */
 export function valueGrid(maps, layer) {
-  const m = maps[state.vals.ball === "both" ? "pollen" : state.vals.ball], out = new Float32Array(m.n * m.n);
+  const m = oneMap(maps), out = new Float32Array(m.n * m.n);
   if (layer !== LAYERS.pace) for (let i = 0; i < out.length; i++) out[i] = m.data[i * PER + layer.at];
   else {
     const c = chanceGrid(maps).v;
@@ -64,7 +66,7 @@ const load = () => Math.min(state.vals.burstN, MAX_BALLS);
 let grams = 24.9;
 export const useGrams = g => { grams = g; };
 /* Seconds from one load to the next: pick up, drive over, shoot, drive back. */
-export function loadTime(x, y) {
+function loadTime(x, y) {
   const v = state.vals, [lx, ly] = LOADING[v.hive];
   return v.reload + 2 * Math.hypot(x - lx, y - ly) / v.driveSpeed + (load() - 1) * v.burstGap;
 }

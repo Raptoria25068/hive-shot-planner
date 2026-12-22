@@ -4,7 +4,7 @@ import { IN, DEG, GRAV, HIVE, FIELD } from "./season.js";
 
 /* The opening's five edges as [ns, nw, c], floor first; inside means ns*s + nw*w - c >= 0.
    s runs across the opening, w up it from the floor. */
-export function openingEdges(W, Hs, Hp) {
+function openingEdges(W, Hs, Hp) {
   const L = Math.hypot(W / 2, Hp - Hs), a = (Hp - Hs) / L, b = W / 2 / L;
   return [[0, 1, 0], [-1, 0, -W / 2], [1, 0, -W / 2], [-a, -b, -a * W / 2 - b * Hs], [a, -b, -a * W / 2 - b * Hs]];
 }
@@ -45,7 +45,7 @@ export function buildHives(c, P) {
 export const near = { x: 0, y: 0, z: 0 };
 
 /* Distance from a point to a CELL's outside, negative inside it. */
-export function cellDistance(c, q, x, y, z) {
+function cellDistance(c, q, x, y, z) {
   const rx = x - q.px, ry = y - q.py, rz = z - q.pz;
   const a = ry * q.u[1] + rz * q.u[2], h = ry * q.w[1] + rz * q.w[2] + q.drop, s = rx;
   const along = a > q.a2 ? a - q.a2 : a < q.a1 ? a - q.a1 : 0;      // signed, past either end
@@ -75,7 +75,7 @@ export function cellDistance(c, q, x, y, z) {
   near.x = ns; near.y = na * q.u[1] + nh * q.w[1]; near.z = na * q.u[2] + nh * q.w[2];
   return dist;
 }
-export function barDistance(b, x, y, z) {
+function barDistance(b, x, y, z) {
   const dx = b[3] - b[0], dy = b[4] - b[1], dz = b[5] - b[2];
   let u = ((x - b[0]) * dx + (y - b[1]) * dy + (z - b[2]) * dz) / (dx * dx + dy * dy + dz * dz); u = u < 0 ? 0 : u > 1 ? 1 : u;
   const ex = x - b[0] - u * dx, ey = y - b[1] - u * dy, ez = z - b[2] - u * dz, d = Math.sqrt(ex * ex + ey * ey + ez * ez);

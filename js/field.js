@@ -2,13 +2,13 @@
    corner; the audience is at the bottom. */
 import { AT, ERRORS, KEEP_OUTS, LOADING, PER, WHYS } from "../engine/index.js";
 import { $, css, fit, h } from "./controls.js";
-import { BETTER, between, chanceGrid, LAYERS, LEVEL_KEYS, LEVEL_NAMES, levelColor, levelOf, NAME_COLORS, ERROR_NAMES, rampColor, sayChance, valueGrid, WORSE } from "./layers.js";
+import { BETTER, between, chanceGrid, LAYERS, LEVEL_KEYS, LEVEL_NAMES, levelColor, levelOf, NAME_COLORS, ERROR_NAMES, oneMap, rampColor, sayChance, valueGrid, WORSE } from "./layers.js";
 import { change, endRun, fits, keepOutBoxes, prefs, state } from "./store.js";
 import { inches, valueOf, FIELDS } from "./settings.js";
 import { shortWhy } from "./words.js";
 
 const over = $("over"), view = { x: 0, y: 0, s: 1 };
-let geom = null, maps = null, layer = LAYERS.chance, spot = null, before = null, ball = null, extras = [];
+let geom = null, maps = null, layer = LAYERS.chance, spot = null, before = null, ball = null;
 const X = x => view.x + x * view.s, Y = y => view.y + (144 - y) * view.s;
 const rgb = (c, a = 1) => `rgb(${c[0]} ${c[1]} ${c[2]} / ${a})`;
 const TEAM = { red: "#e11d48", blue: "#3b5bfd" };
@@ -111,7 +111,7 @@ function drawHeat(rough) {
     if (hi >= lo) scale = { from, step, count };
     colors = Array.from({ length: count }, (_, i) => { const f = count > 1 ? i / (count - 1) : 0.5; return rampColor(layer.fast ? 1 - f : f); });
   }
-  const names = kind === "names" ? maps[state.vals.ball === "both" ? "pollen" : state.vals.ball].data : null, seen = new Set();
+  const names = kind === "names" ? oneMap(maps).data : null, seen = new Set();
   const step = xs[1] - xs[0], band = new Int16Array(M), prev = new Int16Array(M);
   const col = Array.from({ length: M }, (_, k) => { const x = Math.min(Math.max(((k + 0.5) / M * 144 - xs[0]) / step, 0), n - 1.0001), i = Math.floor(x); return [i, x - i]; });
   const a0 = prefs.theme === "dark" ? 128 : 150, hatch = Math.max(5, Math.round(M / 110));
@@ -168,13 +168,12 @@ function drawLegend(kind, seen) {
 
 /* ---------- the robot and its shots ---------- */
 let queued = false;
-export function drawOver() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; paintOver(); }); } }
+function drawOver() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; paintOver(); }); } }
 function paintOver() {
   if (!over.clientWidth) return;
   const g = fit(over), dark = prefs.theme === "dark", ink = dark ? "#f8fafc" : "#0f172a", { x, y } = state.spot;
   const size = valueOf(FIELDS.robotSize, state.vals), half = size / 2 * view.s;
   drawHives(g);
-  for (const e of extras) e(g, X, Y, view.s);
   if (spot?.twenty) {
     g.lineWidth = 1;
     for (const t of spot.twenty) { g.strokeStyle = t.end === "in" ? rgb(dark ? [248, 250, 252] : [15, 23, 42], 0.22) : rgb([248, 113, 113], 0.75); flat(g, t.path); }
@@ -247,7 +246,7 @@ function showHover(x, y) {
   const p = fits(x, y), can = Math.hypot(p.x - x, p.y - y) < 0.01, lines = [];
   if (!can) lines.push("The robot doesn't fit here");
   else {
-    const c = between(chanceGrid(maps, layer.after), x, y), m = maps[state.vals.ball === "both" ? "pollen" : state.vals.ball];
+    const c = between(chanceGrid(maps, layer.after), x, y), m = oneMap(maps);
     const near = v => Math.min(Math.max(Math.round((v - m.xs[0]) / (m.xs[1] - m.xs[0])), 0), m.n - 1), o = (near(y) * m.n + near(x)) * PER, l = levelOf(c);
     lines.push(h("b", { class: "l" + l }, `${sayChance(c || 0)} go in`));
     if (l) lines.push(`Hood ${m.data[o + AT.hood].toFixed(0)}° · ${Math.round(m.data[o + AT.rpm] / 10) * 10} rpm`);
@@ -268,7 +267,6 @@ export const showMaps = (x, rough) => { maps = x; drawHeat(rough); };
 export const showLayer = id => { layer = LAYERS[id] || LAYERS.chance; drawHeat(); };
 export const showSpot = d => { spot = d; drawOver(); };
 export const showBall = b => { ball = b; drawOver(); };
-export const showExtras = list => { extras = list; drawOver(); };
 export const comparing = () => !!before;
 export const compare = on => { before = on && maps ? chanceGrid(maps, layer.after) : null; drawHeat(); };
 export const redraw = () => { if (over.clientWidth) { drawGround(); drawHeat(); paintOver(); } };

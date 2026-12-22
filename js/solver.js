@@ -22,7 +22,7 @@ const crew = Array.from({ length: Math.max(1, Math.min(8, CORES - 2)) }, hire), 
 /* ---------- maps ---------- */
 /* Lines of spots across the field. A robot can't reach the edge, but the map goes a little past where
    it can stand so colors run clean to the line. */
-export function lattice(robotSize) {
+function lattice(robotSize) {
   const gap = CORES >= 8 ? 3 : 4, from = robotSize / 2, n = Math.round((FIELD - robotSize) / gap);
   // A multiple of 3 steps, so every third line is a complete coarse map.
   const steps = Math.max(3, Math.round(n / 3) * 3);

@@ -47,6 +47,7 @@ function shape() {
 function aim() {
   if (prefs.section === "plan") waiting();
   solveSpot({ P: engineSettings(state.vals), ...state.spot }, all => {
+    if (Object.keys(engineSettings(state.vals)).some(ball => !all[ball])) return;     // asked before the ball was changed
     pickHarder(all); lastSpots = all; spotShown();
   });
 }

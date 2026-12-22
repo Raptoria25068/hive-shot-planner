@@ -81,7 +81,7 @@ addEventListener("resize", () => closeFloat());
 document.addEventListener("scroll", () => { if (open && Math.abs(open.by.getBoundingClientRect().top - open.top) > 2) closeFloat(); }, true);
 
 /* items: { label, on, run, x } or { head } or an element. */
-export function menu(by, items) {
+function menu(by, items) {
   const rows = (typeof items === "function" ? items() : items).filter(Boolean).map(i => {
     if (i instanceof Node) return i;
     if (i.head) return h("div", { class: "label" }, i.head);

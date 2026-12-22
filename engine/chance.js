@@ -1,6 +1,6 @@
 /* From errors to a chance. Every error is a bell curve whose ± value covers 19 shots in 20. Each one
    moves the landing point in the opening, and the ball's path past the HIVES, by a known amount per unit. */
-import { launch, fly } from "./flight.js";
+import { fly } from "./flight.js";
 import { closestPass } from "./hive.js";
 
 /* Chance that a normal value lands more than z spreads above its mean. */

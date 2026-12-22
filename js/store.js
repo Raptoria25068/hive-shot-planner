@@ -13,7 +13,7 @@ const EMPTY = [[45, 2500, "floor"], [55, 2800, "floor"], [65, 3000, "floor"], [7
   .map(([hood, rpm, kind]) => ({ hood, rpm, kind, dist: kind === "wall" ? 60 : null, measured: null }));
 const spotOf = p => (p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: Math.min(Math.max(p.x, 0), 144), y: Math.min(Math.max(p.y, 0), 144) } : null);
 const numOr = (x, other) => { const n = x === "" || x === null || x === undefined ? NaN : Number(x); return Number.isFinite(n) ? n : other; };
-export const cleanShots = list => (Array.isArray(list) ? list : []).slice(0, 60).filter(s => s && typeof s === "object").map(s => ({
+const cleanShots = list => (Array.isArray(list) ? list : []).slice(0, 60).filter(s => s && typeof s === "object").map(s => ({
   hood: numOr(s.hood, 45), rpm: numOr(s.rpm, 3000), kind: s.kind === "wall" ? "wall" : "floor", dist: numOr(s.dist, null), measured: numOr(s.measured, null),
 }));
 

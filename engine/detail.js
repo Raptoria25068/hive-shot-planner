@@ -76,7 +76,7 @@ function blame(c, b) {
 }
 export const biggestError = (c, b) => blame(c, b)[0]?.name ?? null;
 
-export function spotDetail(c, x, y, { quick = false } = {}) {
+export function spotDetail(c, x, y) {
   const r = evalCell(c, x * IN, y * IN), out = { x, y, chance: r.chance, why: r.why }, b = r.best, S = r.S;
   if (!b) return out;
   const { L, tr } = b, rpm = b.v / c.vPerRpm, sp = Math.hypot(tr.vx, tr.vy, tr.vz);
@@ -90,7 +90,7 @@ export function spotDetail(c, x, y, { quick = false } = {}) {
     land: [b.s / IN, b.w / IN], each: b.each, wheel: c.ballSpeeds(rpm).map(k => k * rpm), hit: b.closest && b.closest.chance > 0.01 ? { what: b.closest.what, chance: b.closest.chance } : null,
     kept: b.kept, path: main.path, end: main.end, blame: blame(c, b),
   });
-  if (!quick) { out.room = room(c, S, b); out.twenty = twenty(c, S, b); }
+  out.room = room(c, S, b); out.twenty = twenty(c, S, b);
   return out;
 }
 
