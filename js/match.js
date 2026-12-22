@@ -1,9 +1,8 @@
 /* Match: the quickest places to TIP the HIVE from, and how many TIPS that makes. */
-import { ballsToTip, BALLS, MATCH_S, STAGED_NECTAR, TIP_POINTS, TIP_RP } from "../engine/index.js";
+import { ballsToTip, BALLS, MATCH_S, PER, STAGED_NECTAR, TIP_POINTS, TIP_RP } from "../engine/index.js";
 import { button, FIELDS, h, row } from "./controls.js";
 import { ballGrams, chanceGrid, sayChance, tipTime, useGrams } from "./layers.js";
 import { moveRobot, sayPlace } from "./field.js";
-import { PER } from "./solver.js";
 import { state, tipHive } from "./store.js";
 
 export function matchInputs() {

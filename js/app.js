@@ -4,7 +4,7 @@ import { $, BASICS, button, canAct, closeFloat, dropdown, float, fold, GROUPS, h
 import { compare, comparing, currentMaps, redraw, showBall, showGeometry, showLayer, showMaps, showSpot } from "./field.js";
 import { LAYERS, SECTION_LAYERS } from "./layers.js";
 import { changed, defaults, engineSettings, PRESETS, tipped } from "./settings.js";
-import { freshBall, initShot, pickHarder, shownBall, shownSpot, showShot, waiting } from "./shot.js";
+import { fresh, freshBall, initShot, pickHarder, shownBall, shownSpot, showShot, waiting } from "./shot.js";
 import { drawSide, replay, sideGeometry, sideSpot, watchBall } from "./side.js";
 import { askScout, onFail, solveMaps, solveSpot } from "./solver.js";
 import { canRedo, canUndo, deletePreset, onChange, open, prefs, presets, readFile, readLink, redo, savePrefs, savePreset, setAll, settingsFile, shareLink, state, tipHive, undo } from "./store.js";
@@ -28,6 +28,7 @@ function solve() {
   const list = passes(), key = JSON.stringify(list);
   if (key === solvedFor) return;
   solvedFor = key; done = false;
+  if (prefs.section === "match") waiting();
   cancelAnimationFrame(queued);
   queued = requestAnimationFrame(() => solveMaps(list, (maps, rough, ms) => {
     done = !rough;
@@ -44,7 +45,7 @@ function shape() {
   shape.now = g; showGeometry(g); sideGeometry(g);
 }
 function aim() {
-  waiting();
+  if (prefs.section === "plan") waiting();
   solveSpot({ P: engineSettings(state.vals), ...state.spot }, all => {
     pickHarder(all); lastSpots = all; spotShown();
   });
@@ -56,7 +57,15 @@ function spotShown() {
   showSpot(d); sideSpot(d);
   if (prefs.section === "plan") showShot(lastSpots);
 }
-const plan = () => { const m = currentMaps(); if (m && Object.keys(m).some(k => k.endsWith("+"))) { const c = buildCtx(Object.values(m)[0].P); $("right").replaceChildren(h("div", { class: "part-head" }, h("h2", {}, "Plan")), matchPlan(m, (x, y) => canStand(c, x * IN, y * IN))); showLayer(prefs.matchLayer); } };
+function plan() {
+  const m = currentMaps();
+  if (!m || !Object.keys(m).some(k => k.endsWith("+"))) return;
+  fresh();
+  $("right").replaceChildren(h("div", { class: "part-head" }, h("h2", {}, "Plan")), matchPlan(m, stands(m)));
+  showLayer(prefs.matchLayer);
+}
+/* Whether a robot fits at a spot, for these maps. */
+const stands = maps => { const c = buildCtx(Object.values(maps)[0].P); return (x, y) => canStand(c, x * IN, y * IN); };
 
 /* ---------- actions ---------- */
 async function doReplay() {
@@ -79,10 +88,10 @@ function toggleCompare() {
 }
 const save = (name, text, type) => { download(name, text, type); toast(`Saved ${name}`); };
 function exportItems() {
-  const maps = currentMaps(), stands = (() => { if (!maps) return null; const c = buildCtx(Object.values(maps)[0].P); return (x, y) => canStand(c, x * IN, y * IN); })();
+  const maps = currentMaps();
   const each = make => () => { if (!done) { toast("Wait for the map to finish"); return; } for (const b of Object.keys(engineSettings(state.vals))) make(maps[b], b); };
   const name = (m, b) => `hive-shots-${m.P.hive}-${m.P.raised === "far" ? "far" : "audience"}-${b}`;
-  return [{ head: "The whole map, for robot code" }, { label: "Java class", run: each((m, b) => save(javaName(m, b) + ".java", toJava(m, stands, b))) }, { label: "CSV table", run: each((m, b) => save(name(m, b) + ".csv", toCsv(m, stands), "text/csv")) }, { label: "JSON", run: each((m, b) => save(name(m, b) + ".json", toJson(m, stands, changed(state.vals), b), "application/json")) },
+  return [{ head: "The whole map, for robot code" }, { label: "Java class", run: each((m, b) => save(javaName(m, b) + ".java", toJava(m, stands(maps), b))) }, { label: "CSV table", run: each((m, b) => save(name(m, b) + ".csv", toCsv(m, stands(maps)), "text/csv")) }, { label: "JSON", run: each((m, b) => save(name(m, b) + ".json", toJson(m, stands(maps), changed(state.vals), b), "application/json")) },
     { head: "This plan" }, { label: "Settings file", run: () => save("hive-planner-settings.json", settingsFile(), "application/json") }];
 }
 function presetItems() {
@@ -110,7 +119,7 @@ function setTheme(t) {
   prefs.theme = t; savePrefs(); document.documentElement.className = t;
   document.querySelector("meta[name=theme-color]").content = t === "dark" ? "#0f172a" : "#ffffff";
   themeBtn.replaceChildren(icon(t === "dark" ? "sun" : "moon")); themeBtn.title = themeBtn.dataset.title = t === "dark" ? "Light theme" : "Dark theme"; themeBtn.setAttribute("aria-label", themeBtn.title);
-  redraw(); drawSide(); if (prefs.section === "whatif") whatIf.draw(); if (prefs.section === "shots") tests.refreshTests(true);
+  redraw(); drawSide(); if (prefs.section === "whatif") whatIf.draw(); if (prefs.section === "shots") tests.draw();
 }
 /* Words on a wide screen, a picture on a phone. */
 const named = (pic, label) => [h("span", { class: "words" }, label), h("span", { class: "pic" }, icon(pic))];
@@ -121,7 +130,7 @@ function buildTop() {
   const keys = iconButton("keys", "Keys", () => float(keys, "keys", h("dl", {}, [["← → ↑ ↓", "Move the robot 1 in, or 6 with Shift"], ["T", "Tip the HIVE"], ["C", "Compare"], ["R", "Replay the shot"], ["1 to 4", "Go to a section"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Redo"], ["↑ ↓ in a box", "Step the number, or scroll over it"]].map(([k, t]) => [h("dt", {}, h("kbd", {}, k)), h("dd", {}, t)]))));
   keys.classList.add("long");
   const gear = iconButton("gear", "Units", () => float(gear, "tip", [h("div", { class: "row" }, h("span", { class: "name" }, "Lengths"), h("div", { class: "ctl" }, unitSeg)), h("div", { class: "row" }, h("span", { class: "name" }, "Measured from"), h("div", { class: "ctl" }, fromSeg))]));
-  const flip = (k, seg) => v => { prefs[k] = v; savePrefs(); seg().paint(v); paintRows(); drawSide(); redraw(); spotShown(); if (prefs.section === "match") plan(); if (prefs.section === "whatif") whatIf.draw(); if (prefs.section === "shots") tests.refreshTests(true); };
+  const flip = (k, seg) => v => { prefs[k] = v; savePrefs(); seg().paint(v); paintRows(); drawSide(); redraw(); spotShown(); if (prefs.section === "match") plan(); if (prefs.section === "whatif") whatIf.draw(); if (prefs.section === "shots") tests.draw(); };
   const unitSeg = segmented("Lengths", [[false, "in"], [true, "cm"]], prefs.cm, flip("cm", () => unitSeg)), fromSeg = segmented("Measured from", [[false, "Corner"], [true, "Center"]], prefs.center, flip("center", () => fromSeg));
   $("top").append(h("h1", {}, "HIVE Shot Planner"), dropdown(named("presets", "Presets"), presetItems, { "aria-label": "Presets" }), h("span", { class: "gap" }), undoBtn, redoBtn, shareBtn, dropdown(named("export", "Export"), exportItems, { "aria-label": "Export" }), keys, gear, themeBtn);
   $("rail").append(...SECTIONS.map(([id, label]) => h("button", { type: "button", "data-s": id, onclick: () => go(id) }, icon(id, 20), label)));
@@ -182,8 +191,9 @@ onChange(what => {
   canAct(undoBtn, canUndo() ? "" : "Nothing to undo"); canAct(redoBtn, canRedo() ? "" : "Nothing to redo");
   if (what.vals) { freshBall(); paintRows(); shape(); if (!$("field").hidden) solve(); }
   if (what.vals || what.spot) { showSpotMoved(); aim(); }
+  if (prefs.section === "match" && what.vals && done) plan();
   if (prefs.section === "whatif" && (what.vals || what.whole)) whatIf.refresh();
-  if (prefs.section === "shots") tests.refreshTests(what.whole);
+  if (prefs.section === "shots") tests.refreshTests();
 });
 /* The robot moves right away; its shot follows a moment later. */
 function showSpotMoved() { showSpot(lastSpots?.[shownBall()] && lastSpots[shownBall()].x === state.spot.x && lastSpots[shownBall()].y === state.spot.y ? lastSpots[shownBall()] : { heading: lastSpots?.[shownBall()]?.heading }); }

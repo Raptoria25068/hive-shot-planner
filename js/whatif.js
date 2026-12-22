@@ -78,8 +78,9 @@ function best() {
 function tell() {
   const now = valueOf(f, state.vals), at = hovered ?? now, r = rows.find(q => q[0] === at && q.length > 1), b = best();
   say.textContent = r ? `${text(at)}: Likely or better from ${Math.round(100 * (r[1] + r[2]))}% of the field, ${sayChance(Math.max(r[4], 0))} from here.` : "Working it out…";
-  use.hidden = !b || b[0] === now;
-  if (b) use.textContent = `Use ${text(b[0])}, the best for the field`;
+  const gain = b && Math.round(100 * (b[1] + b[2] - (rows.find(q => q[0] === now)?.slice(1, 3).reduce((p, q) => p + q, 0) ?? 0)));
+  use.hidden = !b || gain < 2;
+  if (b) use.textContent = `Use ${text(b[0])}: +${gain}% of the field`;
 }
 /* Redraws after a change from elsewhere, or the pick of a new value. */
 export function refresh() { if (host && key !== JSON.stringify([state.vals, state.spot])) draw(); }

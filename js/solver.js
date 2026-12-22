@@ -1,11 +1,6 @@
 /* Keeps the engine's workers busy: field maps in small pieces, coarse first, and the spot being
    looked at on a worker of its own. Workers live as long as the page. */
-import { buildCtx, canStand, FIELD, IN } from "../engine/index.js";
-
-export const PER = 8;   // numbers per spot, in the order below
-export const AT = { chance: 0, hood: 1, rpm: 2, time: 3, heading: 4, balls: 5, error: 6, why: 7 };
-export const ERRORS = ["hood", "heading", "wheel", "ball", "spot", "hive", "air", "speed", "turn", "release"];
-export const WHYS = ["", "keepout", "close", "flat", "fast", "slow", "short", "edge", "blocked", "bounce", "fixed", "spread"];
+import { buildCtx, canStand, FIELD, IN, PER } from "../engine/index.js";
 
 let failed = () => {};
 export const onFail = fn => { failed = fn; };

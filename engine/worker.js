@@ -3,10 +3,8 @@ import { IN } from "./season.js";
 import { buildCtx, evalCell, canStand, gridPts, levelOf } from "./solve.js";
 import { spotDetail, insideTrace, biggestError } from "./detail.js";
 import { calibrate } from "./fit.js";
+import { AT, ERRORS, PER, WHYS } from "./table.js";
 
-export const CELL = 8;   // numbers per spot: chance, hood, rpm, seconds, heading, balls in, error, why
-export const ERRORS = ["hood", "heading", "wheel", "ball", "spot", "hive", "air", "speed", "turn", "release"];
-export const WHYS = ["", "keepout", "close", "flat", "fast", "slow", "short", "edge", "blocked", "bounce", "fixed", "spread"];
 
 const kept = new Map();
 function ctx(P) {
@@ -19,14 +17,11 @@ function ctx(P) {
 const answer = {
   /* pts: x, y pairs in inches. Spots a robot can't stand on are worked out too, for clean edges. */
   map({ P, pts }) {
-    const c = ctx(P), n = pts.length / 2, out = new Float32Array(n * CELL);
+    const c = ctx(P), n = pts.length / 2, out = new Float32Array(n * PER);
     for (let i = 0; i < n; i++) {
-      const r = evalCell(c, pts[2 * i] * IN, pts[2 * i + 1] * IN, true), b = r.best, o = i * CELL;
-      out[o] = r.chance;
-      out[o + 7] = WHYS.indexOf(r.why ?? "");
-      if (!b) { out.fill(NaN, o + 1, o + 5); out[o + 5] = 0; out[o + 6] = -1; continue; }
-      out[o + 1] = b.deg; out[o + 2] = b.v / c.vPerRpm; out[o + 3] = b.tr.t; out[o + 4] = b.psi;
-      out[o + 5] = r.chance * c.balls; out[o + 6] = ERRORS.indexOf(biggestError(c, b));
+      const r = evalCell(c, pts[2 * i] * IN, pts[2 * i + 1] * IN, true), b = r.best;
+      out.set([r.chance, b ? b.deg : NaN, b ? b.v / c.vPerRpm : NaN, b ? b.tr.t : NaN, b ? b.psi : NaN,
+        b ? ERRORS.indexOf(biggestError(c, b)) : -1, WHYS.indexOf(r.why ?? "")], i * PER);
     }
     return out;
   },

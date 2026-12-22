@@ -1,5 +1,5 @@
 /* Tables for robot code, from the finished map: CSV, JSON, and a Java class that looks up any spot. */
-import { AT, PER, WHYS } from "./solver.js";
+import { AT, PER, WHYS } from "../engine/index.js";
 import { LEVEL_NAMES, levelOf } from "./layers.js";
 
 /* map: one ball's { xs, n, data, P }. stands(x, y): whether a robot fits there. */
@@ -41,7 +41,7 @@ export function toJava(map, stands, ball) {
  *
  * Positions are the robot's center in inches from the red, audience-side corner: x toward blue, y away
  * from the audience. Every method returns NaN where fewer than 20 shots in 100 would go in.
- * Check chance() before you shoot.
+ * Check chance() before you shoot.${P.speed || P.rot ? `\n * Only for a robot driving at ${P.speed} in/s and turning at ${P.rot} degrees a second, the way it was set.` : ""}
  */
 public final class ${name} {
   private ${name}() {}

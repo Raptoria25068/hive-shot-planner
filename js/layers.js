@@ -1,6 +1,5 @@
 /* What the field map can show, and the colors for it. Works on the solver's maps, one per ball. */
-import { ballsToTip, LEVELS, levelOf, LOADING, MATCH_S, MAX_BALLS } from "../engine/index.js";
-import { AT, ERRORS, PER } from "./solver.js";
+import { AT, ballsToTip, LEVELS, levelOf, LOADING, MAX_BALLS, PER } from "../engine/index.js";
 import { prefs, state } from "./store.js";
 
 export const LEVEL_NAMES = ["Too unlikely", "Possible", "Likely", "Guaranteed"];
@@ -74,4 +73,4 @@ export function tipTime(chance, x, y, already = 0) {
   if (!(chance >= 0.2)) return NaN;
   return ballsToTip(grams, already) / (load() * chance) * loadTime(x, y);
 }
-export { MATCH_S, levelOf, ERRORS };
+export { levelOf };

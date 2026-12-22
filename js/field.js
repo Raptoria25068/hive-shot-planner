@@ -1,9 +1,8 @@
 /* The field: its drawing, the map over it and the robot you drag. Inches from the red, audience-side
    corner; the audience is at the bottom. */
-import { KEEP_OUTS, LOADING } from "../engine/index.js";
+import { AT, ERRORS, KEEP_OUTS, LOADING, PER, WHYS } from "../engine/index.js";
 import { $, css, fit, h } from "./controls.js";
-import { BETTER, between, chanceGrid, LAYERS, LEVEL_KEYS, LEVEL_NAMES, levelColor, levelOf, NAME_COLORS, ERROR_NAMES, ERRORS, rampColor, sayChance, valueGrid, WORSE } from "./layers.js";
-import { AT, PER, WHYS } from "./solver.js";
+import { BETTER, between, chanceGrid, LAYERS, LEVEL_KEYS, LEVEL_NAMES, levelColor, levelOf, NAME_COLORS, ERROR_NAMES, rampColor, sayChance, valueGrid, WORSE } from "./layers.js";
 import { change, endRun, fits, keepOutBoxes, prefs, state } from "./store.js";
 import { inches, valueOf, FIELDS } from "./settings.js";
 import { shortWhy } from "./words.js";

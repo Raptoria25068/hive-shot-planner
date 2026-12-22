@@ -1,6 +1,6 @@
 /* Test shots: measure a few, and fit the shooter and the air to them. */
 import { predictShot, FIT_RANGE, launch, fly, ballCtx, MAX_POINTS, IN, DEG } from "../engine/index.js";
-import { button, closeFloat, h, iconButton, numberBox, segmented, toast, help } from "./controls.js";
+import { button, canAct, h, iconButton, numberBox, segmented, toast, help } from "./controls.js";
 import { chart } from "./charts.js";
 import { engineSettings, inches } from "./settings.js";
 import { askScout } from "./solver.js";
@@ -12,39 +12,46 @@ const KEYS = [["eff", "Speed passed to the ball", "%", 1], ["cd", "Drag", "", 2]
 let host = null, fitKeys = KEYS.map(k => k[0]), result = null, arcs = null;
 const P = () => Object.values(engineSettings(state.vals))[0];
 const usable = s => s.measured > 0 && s.rpm > 0 && (s.kind === "floor" || s.dist > 0);
+/* Why the numbers can't be worked out yet. */
+function whyNot() {
+  const have = state.shots.filter(usable).length, need = fitKeys.length + 1;
+  return !fitKeys.length ? "Pick something to adjust" : have < need ? `Adjusting ${fitKeys.length} takes ${need} measured shots. You have ${have}.` : "";
+}
 const edit = (i, k, v) => change(s => { s.shots[i][k] = v; }, `shot ${i} ${k}`);
 
 export function openTests(el) { host = el; result = null; draw(); }
 export const closeTests = () => { host = null; };
 
-function draw() {
+export function draw() {
+  if (!host) return;
+  shape = shapeNow();
   const settings = P(), rows = state.shots.map((s, i) => {
     const model = h("td", { class: "num" }), off = h("td", { class: "num" });
-    const cell = k => h("td", {}, numberBox(COL[k], () => state.shots[i][k], v => edit(i, k, v), { name: `${COL[k].label}, shot ${i + 1}` }));
-    const el = h("tr", {}, cell("hood"), cell("rpm"), h("td", {}, segmented(`Where shot ${i + 1} is measured`, [["floor", "Floor"], ["wall", "Wall"]], s.kind, v => { change(q => { q.shots[i].kind = v; if (v === "wall") q.shots[i].dist ??= 60; }); draw(); })),
-      cell("dist"), cell("measured"), model, off, h("td", {}, iconButton("close", "Remove this shot", () => { change(q => { q.shots.splice(i, 1); }); result = null; draw(); })));
-    if (s.kind === "floor") { const b = el.children[3].firstChild; b.input.disabled = true; b.dataset.off = "1"; b.style.opacity = ".35"; b.title = "Only for shots at a wall"; }
-    el.paint = () => { const q = state.shots[i], can = q.kind === "floor" || q.dist > 0, m = can ? predictShot(settings, q) : NaN; model.textContent = Number.isFinite(m) && m > -20 ? inches(m, prefs.cm) : "–"; off.textContent = usable(q) && Number.isFinite(m) ? (m - q.measured >= 0 ? "+" : "−") + inches(Math.abs(m - q.measured), prefs.cm) : ""; };
+    const boxes = {}, cell = k => h("td", {}, boxes[k] = numberBox(COL[k], () => state.shots[i][k], v => edit(i, k, v), { name: `${COL[k].label}, shot ${i + 1}` }));
+    const el = h("tr", {}, cell("hood"), cell("rpm"), h("td", {}, segmented(`Where shot ${i + 1} is measured`, [["floor", "Floor"], ["wall", "Wall"]], s.kind, v => change(q => { q.shots[i].kind = v; if (v === "wall") q.shots[i].dist ??= 60; }))),
+      cell("dist"), cell("measured"), model, off, h("td", {}, iconButton("close", "Remove this shot", () => { result = null; change(q => { q.shots.splice(i, 1); }); })));
+    if (s.kind === "floor") { const b = boxes.dist; b.input.disabled = true; b.dataset.off = "1"; b.style.opacity = ".35"; b.title = "Only for shots at a wall"; }
+    el.paint = () => { for (const b of Object.values(boxes)) b.paint(); const q = state.shots[i], can = q.kind === "floor" || q.dist > 0, m = can ? predictShot(settings, q) : NaN; model.textContent = Number.isFinite(m) && m > -20 ? inches(m, prefs.cm) : "–"; off.textContent = usable(q) && Number.isFinite(m) ? (m - q.measured >= 0 ? "+" : "−") + inches(Math.abs(m - q.measured), prefs.cm) : ""; };
     el.paint();
     return el;
   });
   const table = h("table", {}, h("thead", {}, h("tr", {}, ["Hood", "Flywheel", "Hits the", "Wall distance", "Measured", "Planner says", "Off by", ""].map((t, i) => h("th", { class: i === 5 || i === 6 ? "num" : null }, t)))), h("tbody", {}, rows));
-  paintRows = () => { rows.forEach(r => r.paint()); arcs.paint(); };
+  paintRows = () => { rows.forEach(r => r.paint()); arcs.paint(); canAct(go, whyNot()); };
   arcs = arcChart(settings);
-  const n = state.shots.filter(usable).length, need = fitKeys.length + 1;
   const go = button("Match my shooter", run, { cls: "go big" });
-  if (!fitKeys.length || n < need) { go.setAttribute("aria-disabled", "true"); go.title = fitKeys.length ? `Fitting ${fitKeys.length} needs ${need} measured shots. You have ${n}.` : "Pick something to fit"; }
+  canAct(go, whyNot());
   host.replaceChildren(h("div", { class: "part-head", style: "padding:0 16px" }, h("h2", {}, "Test shots")), h("div", { class: "tests" },
     h("p", {}, "Every shooter is a little different. Shoot a few balls away from the HIVE, measure where they go, and the planner will match yours. Measure from where the ball leaves the shooter: along the floor to where it first lands, or up a wall to the middle of the ball."),
     h("div", { class: "scroll" }, table),
-    h("div", { class: "bar" }, button("Add a shot", () => { change(q => { q.shots.push({ hood: 50, rpm: 3000, kind: "floor", dist: null, measured: null }); }); draw(); }),
-      button("Clear measurements", () => { change(q => { for (const s of q.shots) s.measured = null; }); result = null; draw(); })),
+    h("div", { class: "bar" }, button("Add a shot", () => { change(q => { q.shots.push({ hood: 50, rpm: 3000, kind: "floor", dist: null, measured: null }); }); }),
+      button("Clear measurements", () => { result = null; change(q => { for (const s of q.shots) s.measured = null; }); draw(); })),
     h("div", { class: "checks" }, h("span", { class: "mute" }, "Adjust"), KEYS.map(([k, name]) => h("label", {}, h("input", { type: "checkbox", checked: fitKeys.includes(k), onchange: e => { fitKeys = KEYS.map(q => q[0]).filter(q => (q === k ? e.target.checked : fitKeys.includes(q))); draw(); } }), name)), help("Use a mix of low and high hood angles, and at least two shots at a wall. With few shots, fit only the first two."), go),
     result ? outcome(settings) : null, h("h3", { style: "font-size:14px;margin:20px 0 6px" }, "What the planner expects"), arcs));
 }
-let paintRows = () => {};
-export const refreshTests = whole => { if (!host) return; if (whole) { result = null; draw(); } else { paintRows(); const n = state.shots.filter(usable).length; if ((n > fitKeys.length) === !!host.querySelector(".go[aria-disabled]") && !host.contains(document.activeElement?.closest("table"))) draw(); else enableFit(n); } };
-function enableFit(n) { const go = host.querySelector(".btn.go.big"); if (go && fitKeys.length && n > fitKeys.length) { go.removeAttribute("aria-disabled"); go.title = ""; } }
+/* Rows and the button follow the numbers. The table is only rebuilt when its shape changes, so typing isn't interrupted. */
+let paintRows = () => {}, shape = "";
+const shapeNow = () => state.shots.map(s => s.kind).join();
+export function refreshTests() { if (host) { if (shape !== shapeNow()) draw(); else paintRows(); } }
 
 async function run() {
   const shots = state.shots.filter(usable).map(s => ({ ...s }));
@@ -61,7 +68,7 @@ function outcome(settings) {
     Math.abs(hood || 0) >= 0.5 ? h("p", { class: "warn", style: "margin:8px 0" }, `Your hood is really ${Math.abs(hood).toFixed(1)}° ${hood > 0 ? "higher" : "lower"} than it reads. Fix its zero, or set it ${Math.abs(hood).toFixed(1)}° ${hood > 0 ? "lower" : "higher"} than the planner says.`) : null,
     h("div", { class: "checks" }, h("label", {}, lower, "Also set drag and lift to ± 5%"), button("Use these", () => {
       change(s => { for (const [k, , , d] of KEYS) if (k in r.values && k !== "hoodOffset") s.vals[k] = Number(r.values[k].toFixed(d + 1)); if (lower.checked) s.vals.eAero = 5; });
-      result = null; closeFloat(); draw(); toast("The planner now matches your shooter");
+      result = null; draw(); toast("The planner now matches your shooter");
     }, { cls: "go big" })));
 }
 

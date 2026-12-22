@@ -21,10 +21,11 @@ const either = (lo, hi, d, unit) => `−${n(lo, d)} to +${n(hi, d)}${unit}`;
 const pairs = list => h("dl", { class: "pairs" }, list.filter(Boolean).flatMap(([a, b]) => [h("dt", {}, a), h("dd", {}, b)]));
 
 /* Marks the numbers as old while new ones are on the way, but only if that takes long enough to see. */
-export function waiting() { clearTimeout(stale); stale = setTimeout(() => host.querySelector(".body")?.classList.add("stale"), 400); }
+export const fresh = () => clearTimeout(stale);
+export function waiting() { fresh(); stale = setTimeout(() => host.querySelector(".body")?.classList.add("stale"), 400); }
 
 export function showShot(all) {
-  spots = all; clearTimeout(stale);
+  spots = all; fresh();
   const d = shownSpot(), v = state.vals;
   if (!d) return;
   const l = levelOf(d.chance), can = d.hood !== undefined && l > 0, body = [];

@@ -6,4 +6,5 @@ export { buildHives, capture, closestPass, cellDistance, openingEdges } from "./
 export { tail, clip, insideChance } from "./chance.js";
 export { LEVELS, levelOf, buildCtx, ballCtx, canStand, evalCell, aimSpeed, gridPts } from "./solve.js";
 export { spotDetail, insideTrace, geometry } from "./detail.js";
+export { AT, PER, ERRORS, WHYS } from "./table.js";
 export { predictShot, calibrate, FIT_RANGE } from "./fit.js";
