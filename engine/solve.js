@@ -1,0 +1,305 @@
+/* Finds the shot most likely to go in from a spot. */
+import { IN, DEG, GRAV, FIELD, KEEP_OUTS, MAX_BALLS } from "./season.js";
+import { shooter, topSpeed } from "./shooter.js";
+import { launch, fly, STEP, MAX_POINTS } from "./flight.js";
+import { buildHives, capture } from "./hive.js";
+import { planeCoords, insetsFor, spread, landings, roughMiss, throughOpening, hitChance } from "./chance.js";
+
+export { topSpeed };
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const RHO = 1.2;                         // kg/m³
+const KEEP_ALONG = 0.8;                  // speed a ball keeps along a panel it hits
+
+/* What each chance is called. */
+export const LEVELS = [["guaranteed", 0.997], ["likely", 0.7], ["possible", 0.2]];
+export const levelOf = p => p >= 0.997 ? 3 : p >= 0.7 ? 2 : p >= 0.2 ? 1 : 0;
+
+/* The ball and the shooter alone: enough to fly a shot away from the HIVE. */
+export function ballCtx(P) {
+  const c = { P, dt: STEP };
+  c.r = P.ballD / 2 * IN; c.m = Math.max(P.ballM, 1) / 1000;
+  const k = 0.5 * RHO * Math.PI * c.r * c.r / c.m;
+  c.kd = k * P.cd; c.km = k * P.lift;
+  Object.assign(c, shooter(P, c.r, c.m));
+  // Faster also means more spin, which lifts a little more: share more lift per share more speed.
+  c.spinLift = c.roll > 0 ? (c.re / (c.r * c.roll)) / (2 + c.re / (c.r * c.roll)) : 0;
+  c.h = P.launchH * IN; c.fwd = P.exitFwd * IN; c.lat = P.exitLat * IN;
+  return c;
+}
+
+/* Everything about the settings that doesn't depend on where the robot stands. */
+export function buildCtx(P) {
+  const c = ballCtx(P);
+  c.hood = P.hood.mode === "fixed" ? [P.hood.v, P.hood.v] : [P.hood.lo, P.hood.hi];
+  c.hoodFixed = c.hood[1] - c.hood[0] < 0.05;
+  const top = P.rpm.hi ?? topSpeed(P);
+  c.rpm = P.rpm.mode === "fixed" ? [P.rpm.v, P.rpm.v] : [Math.min(P.rpm.lo || 0, top), top];
+  c.rpmFixed = c.rpm[1] - c.rpm[0] < 1;
+  c.balls = clamp(Math.round(P.burstN || 1), 1, MAX_BALLS);
+  c.gap = Math.max(P.burstGap || 0, 0);
+  c.cor = clamp(P.cor, 0, 0.95);
+  // The ± settings cover 19 shots in 20: two spreads.
+  c.err = {
+    hood: P.eHood * DEG / 2, head: P.eHead * DEG / 2, rpm: P.eRpm / 2, spd: P.eSpd / 200, pos: P.ePos * IN / 2, field: P.eField * IN / 2,
+    aero: P.eAero / 200, vel: P.eVel * IN / 2, rot: P.eRot * DEG / 2, time: P.eTime / 2000,
+  };
+  c.speed = Math.max(P.speed || 0, 0) * IN; c.om = (P.rot || 0) * DEG;
+  c.moving = c.speed > 1e-9 || Math.abs(c.om) > 1e-9;
+  c.lead = c.moving && !!P.lead;         // aims off to cancel its own motion
+  c.anyWay = c.moving && !P.lead;        // or doesn't, and could be going any way
+  c.half = P.robotSize / 2 * IN;
+  buildHives(c, P);
+  c.solids = [
+    ["own", c.cells.find(q => q.target)], ["ownLow", c.cells.find(q => q.own && !q.raised)],
+    ["otherUp", c.cells.find(q => !q.own && q.raised)], ["otherLow", c.cells.find(q => !q.own && !q.raised)], ["frame", c.bars],
+  ];
+  c.path0 = new Float64Array(3 * MAX_POINTS);
+  c.paths = Array.from({ length: 6 }, () => new Float64Array(3 * MAX_POINTS));
+  c.spare = new Float64Array(3 * MAX_POINTS);
+  /* Each ball's speed as a share of the first's. */
+  c.ballSpeeds = rpm => {
+    const out = [1];
+    for (let k = 1, r = rpm; k < c.balls; k++) { r = c.after(r * (1 - c.dip), c.gap, rpm); out.push(r / rpm); }
+    return out;
+  };
+  return c;
+}
+
+export function canStand(c, cx, cy) {
+  const F = FIELD * IN, R = c.half;
+  if (cx < R - 1e-6 || cx > F - R + 1e-6 || cy < R - 1e-6 || cy > F - R + 1e-6) return false;
+  return !KEEP_OUTS.some(([x, y, w, d]) => Math.abs(cx - x * IN) < w / 2 * IN + R - 1e-6 && Math.abs(cy - y * IN) < d / 2 * IN + R - 1e-6);
+}
+
+function robotAt(c, cx, cy) {
+  const S = { cx, cy, vrx: 0, vry: 0, om: 0 };
+  if (c.lead) {
+    const a = c.P.dirAngle * DEG + (c.P.dirMode === "field" ? 0 : Math.atan2(c.M0[1] - cy, c.M0[0] - cx));
+    S.vrx = c.speed * Math.cos(a); S.vry = c.speed * Math.sin(a); S.om = c.om;
+  }
+  return S;
+}
+
+/* ---------- aiming ---------- */
+/* Heading and distance that point the shooter's exit at T, turned a further `lead`. */
+function aimAt(c, S, T, lead) {
+  const dx = T[0] - S.cx, dy = T[1] - S.cy, far = Math.hypot(dx, dy);
+  const psi = Math.atan2(dy, dx) - Math.asin(clamp(c.lat / far, -1, 1)) + lead;
+  const ch = Math.cos(psi), sh = Math.sin(psi), ex = T[0] - S.cx - ch * c.fwd + sh * c.lat, ey = T[1] - S.cy - sh * c.fwd - ch * c.lat;
+  const D = Math.hypot(ex, ey);
+  return { psi, D, dhx: ex / D, dhy: ey / D, close: far < Math.abs(c.lat) + 0.05 || far - c.fwd < 0.1 };
+}
+const TOL = 0.0003;
+
+/* Speed and heading that carry the ball through T at a hood angle. guess: ball speed as a multiple of
+   the speed that would do it without air. Returns { v, psi, D } or { why }. */
+export function aimSpeed(c, S, T, alpha, guess = 1.06) {
+  const vmin = Math.max(c.rpm[0] * c.vPerRpm, 0.3), vmax = Math.max(c.rpm[1] * c.vPerRpm, 0.31);
+  const tan = Math.tan(alpha), cos = Math.cos(alpha);
+  let lead = 0, a = aimAt(c, S, T, 0);
+  if (a.close) return { why: "close" };
+  const rise = a.D * tan - (T[2] - c.h);
+  if (rise <= 0.002) return { why: "flat" };              // pointed below the target
+  const vac = Math.sqrt(GRAV / 2 * a.D * a.D / rise) / cos;
+  let v = clamp(vac * guess, vmin, vmax), lo = vmin, hi = vmax, vp = 0, zp = 0;
+  for (let i = 0; i < 40; i++) {
+    const f = fly(c, launch(c, S, alpha, v, a.psi, c.lead), "reach", a), dz = f.z - T[2];
+    if (dz < 0) lo = v; else hi = v;
+    const okZ = Math.abs(dz) < TOL, okLat = !c.lead || Math.abs(f.lat) < TOL;
+    if (okZ && okLat) return { v, psi: a.psi, D: a.D, ratio: v / vac };
+    if (dz < 0 && v >= vmax - 1e-9) return { why: "slow" };
+    if (dz > 0 && v <= vmin + 1e-9) return { why: "fast" };
+    if (c.lead && f.reached) { lead -= f.lat / a.D; a = aimAt(c, S, T, lead); }
+    if (okZ) continue;
+    let slope = GRAV * a.D * a.D / (v * v * v * cos * cos);
+    if (vp && Math.abs(v - vp) > 1e-7) { const s = (dz - zp) / (v - vp); if (s > 0.2 * slope && f.reached) slope = s; }
+    vp = v; zp = dz;
+    let next = f.reached ? v - dz / slope : v * 1.12;
+    // Leading a moving shot shifts the answer, so its bracket is only trusted at first.
+    if (c.lead) { lo = Math.min(lo, v * 0.9); hi = Math.max(hi, v * 1.1); }
+    if (next <= lo || next >= hi) next = next >= hi && hi >= vmax ? vmax : next <= lo && lo <= vmin ? vmin : (lo + hi) / 2;
+    v = clamp(next, vmin, vmax);
+    if (hi - lo < 1e-7) break;
+  }
+  return { why: "slow" };
+}
+
+/* Heading only, for a hood and flywheel that are both fixed. */
+function aimHeading(c, S, T, alpha, v) {
+  let lead = 0, a = aimAt(c, S, T, 0);
+  if (a.close) return { why: "close" };
+  for (let i = 0; c.lead && i < 8; i++) {
+    const f = fly(c, launch(c, S, alpha, v, a.psi, true), "reach", a);
+    if (!f.reached || Math.abs(f.lat) < TOL) break;
+    lead -= f.lat / a.D; a = aimAt(c, S, T, lead);
+  }
+  return { v, psi: a.psi, D: a.D };
+}
+
+/* Hood angles that carry a ball of fixed speed through T: a flat one and a lob, when in range. */
+function aimHoods(c, S, T, v) {
+  const [lo, hi] = c.hood, n = Math.max(2, Math.ceil((hi - lo) / 3)), out = [];
+  const miss = deg => { const h = aimHeading(c, S, T, deg * DEG, v); return h.why ? NaN : fly(c, launch(c, S, deg * DEG, v, h.psi, c.lead), "reach", aimBack(c, S, T, h)).z - T[2]; };
+  let a = lo, fa = miss(a);
+  for (let i = 1; i <= n; i++) {
+    const b = lo + (hi - lo) * i / n, fb = miss(b);
+    if (fa < 0 !== fb < 0) {
+      let x0 = a, x1 = b, f0 = fa;
+      for (let k = 0; k < 24 && x1 - x0 > 1e-3; k++) { const m = (x0 + x1) / 2, fm = miss(m); if (fm < 0 === f0 < 0) { x0 = m; f0 = fm; } else x1 = m; }
+      out.push((x0 + x1) / 2);
+    }
+    a = b; fa = fb;
+  }
+  return { hoods: out, short: fa < 0 };
+}
+const aimBack = (c, S, T, h) => { const a = aimAt(c, S, T, 0); return aimAt(c, S, T, h.psi - a.psi); };
+
+/* ---------- one shot ---------- */
+const spotIn = (c, s, w) => [c.M0[0] + s, c.M0[1] + w * c.wH[1], c.M0[2] + w * c.wH[2]];
+
+/* Flies a shot and works out its spread. miss: its rough miss share at the best aim point it could use. */
+function tryShot(c, S, alpha, sol, freeAim) {
+  const o = { alpha, v: sol.v, psi: sol.psi, D: sol.D, ratio: sol.ratio, L: launch(c, S, alpha, sol.v, sol.psi, c.lead) };
+  const tr = o.tr = fly(c, o.L, "mouth", { path: c.path0 });
+  if (!tr.crossed) return { ...o, why: "short" };
+  const sp = Math.hypot(tr.vx, tr.vy, tr.vz), d = o.d = [tr.vx / sp, tr.vy / sp, tr.vz / sp];
+  o.dn = d[0] * c.nH[0] + d[1] * c.nH[1] + d[2] * c.nH[2];
+  [o.s, o.w] = planeCoords(c, tr.x, tr.y, tr.z);
+  if (o.dn > -0.12) return { ...o, why: "edge" };
+  o.ins = insetsFor(c, d);
+  if (!spread(c, S, o)) return { ...o, why: "short" };
+  o.lands = landings(c, S, o);
+  slideAim(c, o, freeAim);
+  return o;
+}
+
+/* Finds the landing point, sideways and up from this one, where the fewest balls would miss. */
+function slideAim(c, o, freeAim) {
+  let step = 0.03, s = o.s, w = o.w;
+  o.miss = roughMiss(c, o, s, w);
+  for (let i = 0; i < 60 && step > 0.0008; i++) {
+    let moved = false;
+    for (const [a, b] of freeAim === "sideways" ? [[1, 0], [-1, 0]] : [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+      const m = roughMiss(c, o, s + a * step, w + b * step);
+      if (m < o.miss * (1 - 1e-9)) { o.miss = m; s += a * step; w += b * step; moved = true; break; }
+    }
+    if (!moved) step /= 2;
+  }
+  o.aim = [s, w];
+}
+
+/* Adds what the rough number leaves out: the way there, bouncing back out, and the exact sum. */
+function finish(c, S, o) {
+  o.hit = hitChance(c, S, o);
+  o.balls = o.hit > 0.99 ? o.lands.map(() => 1) : throughOpening(c, S, o);
+  o.kept = o.hit > 0.98 || Math.max(...o.balls) < 0.01 ? 1 : staysIn(c, o);
+  const stays = (1 - o.hit) * o.kept, per = o.lands.length / c.balls;
+  o.each = Array.from({ length: c.balls }, (_, k) => stays * o.balls.slice(k * per, (k + 1) * per).reduce((x, y) => x + y, 0) / per);
+  o.chance = o.each.reduce((x, y) => x + y, 0) / c.balls;
+  o.missAll = 1 - o.chance;
+  return o;
+}
+
+/* Share of seven tries that stay in the CELL: dead on, landing a bit to each side, and a bit more or
+   less bouncy. */
+function staysIn(c, o) {
+  const base = capture(c, o.tr, c.cor, KEEP_ALONG);
+  const w = c.wH, a = 1.5 * Math.sqrt(o.c11), b = 1.5 * Math.sqrt(o.c22);
+  const from = (s, h, e) => {
+    const ds = clamp(s, Math.min(0, -c.W / 2 + o.ins[2] - o.s), Math.max(0, c.W / 2 - o.ins[1] - o.s));
+    const roof = c.Hp - o.ins[3] / c.kr - Math.abs(o.s + ds) * (c.Hp - c.Hs) / (c.W / 2), dh = clamp(h, Math.min(0, o.ins[0] - o.w), Math.max(0, roof - o.w));
+    return capture(c, { ...o.tr, x: o.tr.x + ds, y: o.tr.y + dh * w[1], z: o.tr.z + dh * w[2] }, e, KEEP_ALONG).captured ? 1 : 0;
+  };
+  return ((base.captured ? 1 : 0) + from(a, 0, c.cor) + from(-a, 0, c.cor) + from(0, b, c.cor) + from(0, -b, c.cor) + from(0, 0, Math.max(c.cor - 0.1, 0)) + from(0, 0, Math.min(c.cor + 0.1, 0.95))) / 7;
+}
+
+/* ---------- one spot ---------- */
+const STEP_DEG = 5;
+const WHY = ["close", "flat", "fast", "slow", "short", "edge"];
+
+/* The best shot from a spot (meters). Returns { chance, best, why }: chance is -1 where a robot can't
+   stand, unless asked for anywhere. why says what stops it when nothing goes in. */
+export function evalCell(c, cx, cy, anywhere = false) {
+  if (!anywhere && !canStand(c, cx, cy)) return { x: cx, y: cy, chance: -1, why: "keepout", best: null };
+  const S = robotAt(c, cx, cy), res = { x: cx, y: cy, chance: 0, why: null, best: null, S };
+  const mid = spotIn(c, 0, (c.kr * c.Hp) / (1 + c.kr)), shots = [];
+  let why = -1;
+  const fail = w => { why = Math.max(why, WHY.indexOf(w)); };
+  const freeAim = c.rpmFixed && c.hoodFixed ? "sideways" : "all";
+  let ratio;
+  const at = (deg, T, was) => {
+    const sol = c.rpmFixed ? aimHeading(c, S, T, deg * DEG, c.rpm[0] * c.vPerRpm) : aimSpeed(c, S, T, deg * DEG, was ?? ratio);
+    if (sol.why) { fail(sol.why); return null; }
+    if (sol.ratio) ratio = sol.ratio;
+    const o = tryShot(c, S, deg * DEG, sol, freeAim);
+    o.deg = deg;
+    if (o.why) { fail(o.why); return null; }
+    return o;
+  };
+  // Scan the hood's range in longer steps (within 0.05 in, and only used to compare), then close in on
+  // the best angle.
+  c.dt = 3 * STEP;
+  let aims = [];
+  if (c.rpmFixed && !c.hoodFixed) {
+    const found = aimHoods(c, S, mid, c.rpm[0] * c.vPerRpm);
+    for (const deg of found.hoods) { const o = at(deg, mid); if (o) shots.push(o); }
+    if (!found.hoods.length) fail(found.short ? "slow" : "fast");
+  } else {
+    const [lo, hi] = c.hood, n = c.hoodFixed ? 0 : Math.max(1, Math.round((hi - lo) / STEP_DEG));
+    for (let i = 0; i <= n; i++) { const deg = n ? lo + (hi - lo) * i / n : lo, o = at(deg, mid); aims.push(o); if (o) shots.push(o); }
+    // The window can be narrower than a step: where shots start or stop working, look between.
+    for (let i = 0; i < n; i++) if (!aims[i] !== !aims[i + 1]) {
+      const w = (hi - lo) / n, o = at(lo + w * (i + 0.5), mid);
+      if (o) shots.push(o);
+    }
+  }
+  if (!shots.length) { res.why = WHY[why] || "slow"; return res; }
+  shots.sort((a, b) => a.miss - b.miss);
+  if (!c.hoodFixed && !c.rpmFixed) {
+    const b = shots[0], near = shots.filter(o => o !== b && Math.abs(o.deg - b.deg) < 1.6 * (c.hood[1] - c.hood[0]) / Math.max(1, aims.length - 1)).sort((p, q) => p.deg - q.deg);
+    const l = near.filter(o => o.deg < b.deg).pop(), r = near.find(o => o.deg > b.deg);
+    if (l && r) {
+      // Lowest point of the parabola through the three.
+      const f = o => Math.log(o.miss + 1e-280), x1 = l.deg - b.deg, x2 = r.deg - b.deg, y1 = f(l) - f(b), y2 = f(r) - f(b);
+      const den = 2 * (y1 * x2 - y2 * x1), x = den ? (y1 * x2 * x2 - y2 * x1 * x1) / den : 0;
+      if (Math.abs(x) > 0.05 && x > x1 && x < x2) { const o = at(b.deg + x, mid, b.ratio); if (o && o.miss < b.miss) shots.unshift(o); }
+    }
+  }
+  // Best first, checking each on the way there and inside the CELL, until no other could beat it.
+  let best = null;
+  c.dt = STEP;
+  for (const o of shots) {
+    if (best && o.miss >= best.missAll) break;
+    // Fly it again in full detail, at the point it would like best.
+    const aimed = aim => {
+      const T = spotIn(c, ...aim);
+      if (freeAim === "sideways") return at(o.deg, [c.M0[0] + aim[0], mid[1], mid[2]]);
+      if (!c.rpmFixed) return at(o.deg, T, o.ratio);
+      const hoods = aimHoods(c, S, T, c.rpm[0] * c.vPerRpm).hoods.sort((a, b) => Math.abs(a - o.deg) - Math.abs(b - o.deg));
+      return hoods.length ? at(hoods[0], T) : null;
+    };
+    const settle = q => { q.miss = roughMiss(c, q, q.s, q.w); return finish(c, S, q); };
+    let q = aimed(o.aim) || aimed([0, (c.kr * c.Hp) / (1 + c.kr)]);
+    if (!q) continue;
+    settle(q);
+    // Where the straight-line spread was off, aim once more with what the real flights showed.
+    if (q.chance > 0.02 && q.chance < 0.999 && q.hit < 0.5) {
+      slideAim(c, q, freeAim);
+      const again = Math.hypot(q.aim[0] - q.s, q.aim[1] - q.w) > 0.004 && aimed(q.aim);
+      if (again && settle(again).missAll < q.missAll) q = again;
+    }
+    if (!best || q.missAll < best.missAll) best = q;
+  }
+  if (!best) { res.why = WHY[why] || "slow"; return res; }
+  res.best = best; res.chance = best.chance;
+  if (best.chance < 0.2) {
+    const through = best.balls.reduce((a, b) => a + b, 0) / best.balls.length;
+    res.why = best.dn > -0.35 && through < 0.2 && best.hit < 0.5 ? "edge" : best.hit > 0.5 && best.hit >= 1 - through ? "blocked" : best.kept < 0.5 ? "bounce" : c.rpmFixed || c.hoodFixed ? "fixed" : "spread";
+  }
+  return res;
+}
+
+export function gridPts(size, res) {
+  const R = size / 2, n = Math.max(2, Math.round((FIELD - size) / res) + 1);
+  return Array.from({ length: n }, (_, i) => R + (FIELD - size) * i / (n - 1));
+}
