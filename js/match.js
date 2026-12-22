@@ -41,7 +41,7 @@ export function matchPlan(maps, geometryOk) {
     body.push(h("section", { class: "sect" }, h("h3", { class: "label" }, "In one match"), h("p", {}, h("b", { style: "font-size:20px" }, `${tips} TIPS`), ` · ${tips * TIP_POINTS} points`),
       h("dl", { class: "pairs", style: "margin-top:8px" }, TIP_RP.flatMap((k, i) => [h("dt", {}, `${k} TIPS, POLLINATOR ${i + 1}`), h("dd", {}, at[k - 1] <= MATCH_S ? `at ${clock(at[k - 1])}` : "not in time")]),
         h("dt", {}, "Balls for each TIP"), h("dd", {}, ballsToTip(g)), h("dt", {}, "For the first one"), h("dd", {}, ballsToTip(g, start))),
-      h("p", { class: "mute", style: "font-size:12px;line-height:16px;margin-top:8px" }, "This is a robot working alone and never stopping, for all 2:30. A partner adds to it, and traffic takes away.")));
+      h("p", { class: "mute", style: "font-size:12px;line-height:16px;margin-top:8px" }, "This is one robot that never stops for all 2:30. A partner adds to it. Traffic takes away.")));
   }
   return h("div", { class: "body" }, body);
 }

@@ -156,7 +156,7 @@ export function numberBox(f, get, put, { name = f.label, wide = false } = {}) {
   };
   const step = by => { settle(); put(nudge(f, now(), by, prefs.cm)); input.value = show(f, now(), prefs.cm); };
   input.addEventListener("blur", settle);
-  input.addEventListener("focus", () => { say(); requestAnimationFrame(() => input.select()); });
+  input.addEventListener("focus", () => { say(); requestAnimationFrame(() => { if (document.activeElement === input) input.select(); }); });
   input.addEventListener("keydown", e => {
     if (e.key === "Enter") { settle(); input.select(); }
     if (e.key === "Escape" && input.dataset.typing) { delete input.dataset.typing; paint(); input.blur(); }

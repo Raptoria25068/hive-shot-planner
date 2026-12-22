@@ -39,11 +39,11 @@ export function showShot(all) {
   body.push(h("canvas", { id: "side", role: "img", "aria-label": `Side view of the shot${can ? `, ${n(d.apex)} inches high at the top` : ""}` }));
   body.push(h("div", { class: "bar" }, button("Replay", calls.replay, { ...(d.path ? {} : { "aria-disabled": "true" }), title: d.path ? "" : "There's no shot to play" }), button("3D", calls.open3d), h("span", { class: "mute", style: "font-size:12px" }, "20 more shots. Red ones miss.")));
   if (can) {
-    if (d.room) body.push(h("section", { class: "sect" }, h("h3", { class: "label" }, "Room for error", help("How far each one can be off, with everything else right, before the ball misses.")),
+    if (d.room) body.push(h("section", { class: "sect" }, h("h3", { class: "label" }, "Room for error", help("How far each one can be off before the ball misses, if everything else is right.")),
       pairs([["Hood", either(...d.room.hood, 1, "°")], ["Flywheel", either(...d.room.rpm, 0, " rpm")], ["Heading", either(...d.room.heading, 1, "°")]])));
     if (d.each.length > 1) body.push(h("section", { class: "sect" }, h("h3", { class: "label" }, `${d.each.length} in a row`, help("Each ball slows the flywheel. These are the chances for each one, and the wheel's speed when it leaves.")),
       h("div", { class: "balls" }, d.each.map((p, i) => h("div", {}, h("b", {}, sayChance(p)), `${n(d.wheel[i])} rpm`)))));
-    body.push(h("section", { class: "sect blame" }, h("h3", { class: "label" }, "What throws it off", help("Each one's share of the spread toward the nearest edge of the opening. Pick one to see what doing better would change.")),
+    body.push(h("section", { class: "sect blame" }, h("h3", { class: "label" }, "What throws it off", help("How much of the spread in your shots comes from each one. Pick one to see what doing better would change.")),
       d.blame.filter(b => b.share >= 0.02).slice(0, 5).map(b => h("button", { type: "button", onclick: () => calls.ask(ERROR_KEYS[b.name]) }, h("span", {}, ERROR_NAMES[b.name]), h("span", { class: "track" }, h("i", { style: `width:${100 * b.share}%` })), h("span", { class: "num" }, `${Math.round(100 * b.share)}%`)))));
     const cm = prefs.cm, det = h("section", { class: "sect" }, h("button", { type: "button", class: "btn", "aria-expanded": String(more), onclick: () => { more = !more; showShot(spots); } }, more ? "Fewer numbers" : "More numbers"));
     if (more) det.append(h("div", { style: "height:8px" }), pairs([

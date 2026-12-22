@@ -96,10 +96,10 @@ function exportItems() {
 }
 function presetItems() {
   const mine = presets(), load = vals => { setAll(vals); toast("Loaded. Undo brings your settings back."); };
-  const name = h("input", { placeholder: "Name", "aria-label": "Preset name", maxlength: 40 }), saveIt = () => { const n = name.value.trim(); if (n) { savePreset(n); closeFloat(); toast(`Saved “${n}”`); } };
+  const name = h("input", { placeholder: "Name", "aria-label": "Preset name", maxlength: 40 }), saveIt = () => { const n = name.value.trim(); if (n) { savePreset(n); closeFloat(); toast(`Saved "${n}"`); } };
   name.addEventListener("keydown", e => { if (e.key === "Enter") saveIt(); });
   return [{ head: "Start from" }, { label: "Defaults", run: () => load({}) }, ...Object.entries(PRESETS).map(([label, v]) => ({ label, run: () => load(v) })),
-    Object.keys(mine).length ? { head: "Yours" } : null, ...Object.entries(mine).map(([label, v]) => h("div", { style: "display:flex" }, h("button", { type: "button", role: "menuitem", onclick: () => { closeFloat(); load(v); } }, label), h("button", { type: "button", role: "menuitem", style: "width:30px", title: `Delete “${label}”`, "aria-label": `Delete ${label}`, onclick: () => { deletePreset(label); closeFloat(); toast(`Deleted “${label}”`); } }, icon("close", 14)))),
+    Object.keys(mine).length ? { head: "Yours" } : null, ...Object.entries(mine).map(([label, v]) => h("div", { style: "display:flex" }, h("button", { type: "button", role: "menuitem", onclick: () => { closeFloat(); load(v); } }, label), h("button", { type: "button", role: "menuitem", style: "width:30px", title: `Delete "${label}"`, "aria-label": `Delete ${label}`, onclick: () => { deletePreset(label); closeFloat(); toast(`Deleted "${label}"`); } }, icon("close", 14)))),
     { head: "Save these settings" }, h("div", { class: "askname" }, name, button("Save", saveIt)), { label: "Open a settings file", run: () => $("file").click() }];
 }
 function opened(got, what) {
@@ -182,7 +182,7 @@ document.addEventListener("keydown", e => {
   else if (k === "t") tipHive();
   else if (k === "r" && prefs.section === "plan") doReplay();
   else if (k === "c" && !$("field").hidden) toggleCompare();
-  else if (k.startsWith("arrow") && !$("field").hidden && !e.target.closest("[role=radiogroup], .float, #over")) $("over").focus({ focusVisible: false });
+  else if (k.startsWith("arrow") && !$("field").hidden && !e.target.closest("[role=radiogroup], .float, #over")) { $("over").focus({ focusVisible: false }); $("over").dispatchEvent(new KeyboardEvent("keydown", { key: e.key, shiftKey: e.shiftKey, cancelable: true })); e.preventDefault(); }
 });
 
 /* ---------- start ---------- */

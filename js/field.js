@@ -146,7 +146,8 @@ function drawHeat(rough) {
   }
   ig.putImageData(out, 0, 0);
   const size = maps[Object.keys(maps)[0]].P.robotSize, R = size / 2;
-  g.save(); g.beginPath(); g.rect(X(R), Y(144 - R), (144 - size) * view.s, (144 - size) * view.s); g.clip();
+  const px = v => Math.round(v * g.dpr) / g.dpr, a = px(X(R)), b = px(Y(144 - R));     // whole pixels, or the edge smears
+  g.save(); g.beginPath(); g.rect(a, b, px(X(144 - R)) - a, px(Y(R)) - b); g.clip();
   g.imageSmoothingEnabled = M < S * g.dpr; g.drawImage(image, X(0), Y(144), S, S);
   for (const [x0, y0, x1, y1] of keepOutBoxes(size)) g.clearRect(X(x0), Y(y1), (x1 - x0) * view.s, (y1 - y0) * view.s);
   g.restore();
@@ -195,12 +196,15 @@ export const moveRobot = (x, y) => change(s => { s.spot = { x, y }; }, "spot");
 
 const at = e => { const b = over.getBoundingClientRect(); return [(e.clientX - b.left - view.x) / view.s, 144 - (e.clientY - b.top - view.y) / view.s]; };
 const tidy = v => (prefs.cm ? Math.round(v * 2.54) / 2.54 : Math.round(v * 2) / 2);
-let grab = null;
+let grab = null, tap = null;
 const onRobot = (x, y) => Math.max(Math.abs(x - state.spot.x), Math.abs(y - state.spot.y)) < valueOf(FIELDS.robotSize, state.vals) / 2 + 1;
+/* On a touch screen, a finger on the robot drags it, a tap moves it, and anything else scrolls the page. */
+over.addEventListener("touchstart", e => { if (e.touches.length === 1 && onRobot(...at(e.touches[0]))) e.preventDefault(); }, { passive: false });
 over.addEventListener("pointerdown", e => {
   if (e.button) return;
   const [x, y] = at(e);
   if (x < -4 || x > 148 || y < -4 || y > 148) return;
+  if (e.pointerType === "touch" && !onRobot(x, y)) { tap = [e.clientX, e.clientY, x, y]; return; }
   over.setPointerCapture(e.pointerId); over.focus({ focusVisible: false }); e.preventDefault();
   grab = onRobot(x, y) ? [state.spot.x - x, state.spot.y - y] : [0, 0];
   over.classList.add("dragging"); $("hover").hidden = true;
@@ -213,7 +217,11 @@ over.addEventListener("pointermove", e => {
   if (e.pointerType === "mouse") showHover(x, y);
 });
 const drop = () => { if (grab) { grab = null; endRun(); over.classList.remove("dragging"); } };
-over.addEventListener("pointerup", drop); over.addEventListener("pointercancel", drop);
+over.addEventListener("pointerup", e => {
+  if (tap && Math.hypot(e.clientX - tap[0], e.clientY - tap[1]) < 10) { moveRobot(tidy(tap[2]), tidy(tap[3])); endRun(); }
+  tap = null; drop();
+});
+over.addEventListener("pointercancel", () => { tap = null; drop(); });
 over.addEventListener("pointerleave", () => { $("hover").hidden = true; });
 over.addEventListener("keydown", e => {
   const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];

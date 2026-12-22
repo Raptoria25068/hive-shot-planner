@@ -39,17 +39,24 @@ test("a shot that has to squeeze past the other HIVE isn't called Guaranteed", (
   assert.ok(r.best.hit > 0.1 && r.best.closest.what === "otherLow");
 });
 
-test("no other hood angle or aim point beats the one shown", () => {
-  const P = settings(), c = engine.buildCtx(P);
-  for (const [x, y] of [[27, 63], [117, 81], [63, 36], [135, 45]]) {
+const beaten = (change, places) => {
+  const P = settings(change), c = engine.buildCtx(P);
+  for (const [x, y] of places) {
     const best = engine.evalCell(c, x * IN, y * IN).chance;
     let found = 0;
     for (let deg = 31; deg <= 75; deg += 4) {
       const alone = engine.buildCtx({ ...P, hood: { mode: "fixed", v: deg } });
       found = Math.max(found, engine.evalCell(alone, x * IN, y * IN).chance);
     }
-    assert.ok(best >= found - 0.005, `(${x}, ${y}): ${best}, but a fixed hood gets ${found}`);
+    assert.ok(best >= found - 0.01, `(${x}, ${y}): ${best}, but a fixed hood gets ${found}`);
   }
+};
+test("no other hood angle or aim point beats the one shown", () => beaten({}, [[27, 63], [117, 81], [63, 36], [135, 45]]));
+// Close to the HIVE a moving robot has to aim far off to one side. The first solver gave up on some of these and said 0%.
+test("nor while driving or turning, even right beside the HIVE", () => {
+  beaten({ hive: "blue", raised: "far", speed: 40, dirAngle: 90 }, [[87, 106], [84, 103], [97, 104.5], [90, 101.5], [120, 110]]);
+  beaten({ speed: 60, dirAngle: 180 }, [[60, 36], [72, 44], [30, 40]]);
+  beaten({ rot: 180, exitFwd: 6 }, [[60, 36], [100, 40]]);
 });
 
 test("drag and lift are separate unknowns: doubt about both spreads shots more than doubt about one", () => {

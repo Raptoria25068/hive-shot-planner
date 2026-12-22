@@ -94,35 +94,79 @@ const TOL = 0.0003;
 /* Speed and heading that carry the ball through T at a hood angle. guess: ball speed as a multiple of
    the speed that would do it without air. Returns { v, psi, D } or { why }. */
 export function aimSpeed(c, S, T, alpha, guess = 1.06) {
+  if (c.lead) return aimMoving(c, S, T, alpha, guess);
   const vmin = Math.max(c.rpm[0] * c.vPerRpm, 0.3), vmax = Math.max(c.rpm[1] * c.vPerRpm, 0.31);
   const tan = Math.tan(alpha), cos = Math.cos(alpha);
-  let lead = 0, a = aimAt(c, S, T, 0);
+  const a = aimAt(c, S, T, 0);
   if (a.close) return { why: "close" };
   const rise = a.D * tan - (T[2] - c.h);
   if (rise <= 0.002) return { why: "flat" };              // pointed below the target
   const vac = Math.sqrt(GRAV / 2 * a.D * a.D / rise) / cos;
   let v = clamp(vac * guess, vmin, vmax), lo = vmin, hi = vmax, vp = 0, zp = 0;
   for (let i = 0; i < 40; i++) {
-    const f = fly(c, launch(c, S, alpha, v, a.psi, c.lead), "reach", a), dz = f.z - T[2];
+    const f = fly(c, launch(c, S, alpha, v, a.psi, false), "reach", a), dz = f.z - T[2];
     if (dz < 0) lo = v; else hi = v;
-    const okZ = Math.abs(dz) < TOL, okLat = !c.lead || Math.abs(f.lat) < TOL;
-    if (okZ && okLat) return { v, psi: a.psi, D: a.D, ratio: v / vac };
+    if (Math.abs(dz) < TOL) return { v, psi: a.psi, D: a.D, ratio: v / vac };
     if (dz < 0 && v >= vmax - 1e-9) return { why: "slow" };
     if (dz > 0 && v <= vmin + 1e-9) return { why: "fast" };
-    if (c.lead && f.reached) { lead -= f.lat / a.D; a = aimAt(c, S, T, lead); }
-    if (okZ) continue;
     let slope = GRAV * a.D * a.D / (v * v * v * cos * cos);
     if (vp && Math.abs(v - vp) > 1e-7) { const s = (dz - zp) / (v - vp); if (s > 0.2 * slope && f.reached) slope = s; }
     vp = v; zp = dz;
     let next = f.reached ? v - dz / slope : v * 1.12;
-    // Leading a moving shot shifts the answer, so its bracket is only trusted at first.
-    if (c.lead) { lo = Math.min(lo, v * 0.9); hi = Math.max(hi, v * 1.1); }
     if (next <= lo || next >= hi) next = next >= hi && hi >= vmax ? vmax : next <= lo && lo <= vmin ? vmin : (lo + hi) / 2;
     v = clamp(next, vmin, vmax);
     if (hi - lo < 1e-7) break;
   }
   return { why: "slow" };
 }
+
+/* The same from a moving robot, where speed and heading have to be found together. Starts from the
+   answer without air, then corrects both from where each flight goes. */
+function aimMoving(c, S, T, alpha, guess) {
+  const vmin = Math.max(c.rpm[0] * c.vPerRpm, 0.3), vmax = Math.max(c.rpm[1] * c.vPerRpm, 0.31), sin = Math.sin(alpha), cos = Math.cos(alpha);
+  const base = aimAt(c, S, T, 0);
+  if (base.close) return { why: "close" };
+  let a = base, vac = 0;
+  for (let k = 0; k < 3; k++) {
+    const ch = Math.cos(a.psi), sh = Math.sin(a.psi), wx = S.vrx - S.om * (sh * c.fwd + ch * c.lat), wy = S.vry + S.om * (ch * c.fwd - sh * c.lat);
+    const X = a.D * a.dhx, Y = a.D * a.dhy, over = t => T[2] - c.h + GRAV / 2 * t * t - sin / cos * Math.hypot(X - wx * t, Y - wy * t);
+    // Below zero the ball gets there under the target, above zero over it.
+    let lo = -1, hi = 0;
+    for (let t = 0; t <= 2.5; t += 0.05) if (over(t) < 0) lo = t; else if (lo >= 0) { hi = t; break; }
+    if (!hi) return { why: lo < 0 ? "flat" : "slow" };
+    for (let i = 0; i < 18; i++) { const m = (lo + hi) / 2; if (over(m) < 0) lo = m; else hi = m; }
+    const ux = X / hi - wx, uy = Y / hi - wy;
+    vac = Math.hypot(ux, uy) / cos; a = aimAt(c, S, T, turned(Math.atan2(uy, ux) - base.psi));
+    if (!c.fwd && !c.lat) break;
+  }
+  let v = clamp(vac * guess, vmin, vmax), J = null, was = null;
+  for (let i = 0; i < 30; i++) {
+    const L = launch(c, S, alpha, v, a.psi, true), f = fly(c, L, "reach", a), dz = f.z - T[2];
+    if (Math.abs(dz) < TOL && Math.abs(f.lat) < TOL) return { v, psi: a.psi, D: a.D, ratio: v / vac };
+    if (dz < 0 && v >= vmax - 1e-9 && was?.v === v) return { why: "slow" };
+    if (dz > 0 && v <= vmin + 1e-9 && was?.v === v) return { why: "fast" };
+    let dv, dp;
+    if (!f.reached) { J = null; dv = 0.12 * v; dp = 0; }
+    else {
+      const px = was && v - was.v, pp = was && a.psi - was.psi, long = px * px + pp * pp;
+      if (J && long > 1e-16) {      // what the last change really did
+        const ez = (dz - was.dz - J[0] * px - J[1] * pp) / long, el = (f.lat - was.lat - J[2] * px - J[3] * pp) / long;
+        J = [J[0] + ez * px, J[1] + ez * pp, J[2] + el * px, J[3] + el * pp];
+      } else {                      // how a flight without air would change
+        const t = f.t, ch = Math.cos(a.psi), sh = Math.sin(a.psi), ra = v * cos * (ch * a.dhx + sh * a.dhy), rl = v * cos * (sh * a.dhx - ch * a.dhy);
+        const ua = Math.max(L.vx * a.dhx + L.vy * a.dhy, 0.05), ul = L.vy * a.dhx - L.vx * a.dhy, fall = (L.vz - GRAV * t) * t / ua;
+        J = [sin * t - fall * ra / v, fall * rl, t * (rl - ul / ua * ra) / v, t * (ra + ul / ua * rl)];
+      }
+      const det = J[0] * J[3] - J[1] * J[2];
+      if (Math.abs(det) < 1e-9) return { why: "slow" };
+      dv = clamp(-(J[3] * dz - J[1] * f.lat) / det, -0.3 * v, 0.3 * v); dp = clamp(-(J[0] * f.lat - J[2] * dz) / det, -0.4, 0.4);
+    }
+    was = { v, psi: a.psi, dz, lat: f.lat };
+    v = clamp(v + dv, vmin, vmax); a = aimAt(c, S, T, turned(a.psi + dp - base.psi));
+  }
+  return { why: "slow" };
+}
+const turned = x => x - 2 * Math.PI * Math.round(x / (2 * Math.PI));
 
 /* Heading only, for a hood and flywheel that are both fixed. */
 function aimHeading(c, S, T, alpha, v) {
@@ -131,7 +175,9 @@ function aimHeading(c, S, T, alpha, v) {
   for (let i = 0; c.lead && i < 8; i++) {
     const f = fly(c, launch(c, S, alpha, v, a.psi, true), "reach", a);
     if (!f.reached || Math.abs(f.lat) < TOL) break;
-    lead -= f.lat / a.D; a = aimAt(c, S, T, lead);
+    // The robot's own speed carries part of the way there, so the shooter has to turn by more than the miss.
+    const L = launch(c, S, alpha, v, a.psi, true), own = v * Math.cos(alpha) * (Math.cos(a.psi) * a.dhx + Math.sin(a.psi) * a.dhy);
+    lead = clamp(lead - f.lat / a.D * clamp((L.vx * a.dhx + L.vy * a.dhy) / own || 1, 0.3, 3), -1.5, 1.5); a = aimAt(c, S, T, lead);
   }
   return { v, psi: a.psi, D: a.D };
 }
@@ -255,15 +301,21 @@ export function evalCell(c, cx, cy, anywhere = false) {
   }
   if (!shots.length) { res.why = WHY[why] || "slow"; return res; }
   shots.sort((a, b) => a.miss - b.miss);
-  if (!c.hoodFixed && !c.rpmFixed) {
-    const b = shots[0], near = shots.filter(o => o !== b && Math.abs(o.deg - b.deg) < 1.6 * (c.hood[1] - c.hood[0]) / Math.max(1, aims.length - 1)).sort((p, q) => p.deg - q.deg);
-    const l = near.filter(o => o.deg < b.deg).pop(), r = near.find(o => o.deg > b.deg);
-    if (l && r) {
-      // Lowest point of the parabola through the three.
-      const f = o => Math.log(o.miss + 1e-280), x1 = l.deg - b.deg, x2 = r.deg - b.deg, y1 = f(l) - f(b), y2 = f(r) - f(b);
-      const den = 2 * (y1 * x2 - y2 * x1), x = den ? (y1 * x2 * x2 - y2 * x1 * x1) / den : 0;
-      if (Math.abs(x) > 0.05 && x > x1 && x < x2) { const o = at(b.deg + x, mid, b.ratio); if (o && o.miss < b.miss) shots.unshift(o); }
+  // Close in between the best angle and the ones beside it, unless it nearly always goes in, or never.
+  const gap = c.hoodFixed || c.rpmFixed ? 0 : 1.6 * (c.hood[1] - c.hood[0]) / Math.max(1, aims.length - 1);
+  for (let k = 0; gap && k < 3; k++) {
+    const b = shots[0], beside = side => shots.filter(o => (o.deg - b.deg) * side > 0 && Math.abs(o.deg - b.deg) < gap).sort((p, q) => Math.abs(p.deg - b.deg) - Math.abs(q.deg - b.deg))[0];
+    const l = beside(-1), r = beside(1), x1 = l ? l.deg - b.deg : 0, x2 = r ? r.deg - b.deg : 0;
+    if (x2 - x1 < 0.4 || (k && (b.miss < 0.002 || b.miss > 0.9))) break;
+    let x = 0;
+    if (l && r) {      // lowest point of the parabola through the three
+      const f = o => Math.log(o.miss + 1e-280), y1 = f(l) - f(b), y2 = f(r) - f(b), den = 2 * (y1 * x2 - y2 * x1);
+      x = den ? (y1 * x2 * x2 - y2 * x1 * x1) / den : 0;
     }
+    if (Math.abs(x) < 0.15 || x <= x1 || x >= x2) x = (-x1 > x2 ? x1 : x2) / 2;
+    const o = at(b.deg + x, mid, b.ratio);
+    if (!o) break;
+    shots.push(o); shots.sort((p, q) => p.miss - q.miss);
   }
   // Best first, checking each on the way there and inside the CELL, until no other could beat it.
   let best = null;

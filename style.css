@@ -4,14 +4,14 @@
 @font-face { font-family: Roboto; font-weight: 700; font-display: swap; src: url(fonts/roboto-v20-latin-700.woff2) format("woff2"); }
 
 :root {
-  --bg: #fff; --line: #e5e7eb; --edge: #d1d5db; --box: #fff; --hover: #f3f4f6; --text: #111827; --mute: #6b7280; --faint: #9ca3af;
+  --bg: #fff; --line: #e5e7eb; --edge: #d1d5db; --box: #fff; --hover: #f3f4f6; --text: #111827; --mute: #6b7280;
   --blue: #2563eb; --blue-down: #1d4ed8; --blue-text: #2563eb; --tint: #dbeafe; --float: #fff; --float-line: #e5e7eb;
   --good: #059669; --ok: #a16207; --low: #c2410c; --bad: #dc2626; --bar: #cbd5e1;
   --shadow: 0 10px 15px -3px rgb(0 0 0 / .12), 0 4px 6px -4px rgb(0 0 0 / .1);
   color-scheme: light;
 }
 .dark {
-  --bg: #0f172a; --line: #1e293b; --edge: #475569; --box: #1e293b; --hover: #334155; --text: #f1f5f9; --mute: #94a3b8; --faint: #64748b;
+  --bg: #0f172a; --line: #1e293b; --edge: #475569; --box: #1e293b; --hover: #334155; --text: #f1f5f9; --mute: #94a3b8;
   --blue-down: #3b82f6; --blue-text: #60a5fa; --tint: rgb(30 58 138 / .4); --float: #1e293b; --float-line: #334155;
   --good: #34d399; --ok: #facc15; --low: #fb923c; --bad: #f87171; --bar: #334155;
   --shadow: 0 10px 15px -3px rgb(0 0 0 / .5), 0 4px 6px -4px rgb(0 0 0 / .4);
@@ -93,7 +93,7 @@ a { color: var(--blue-text); }
 .box { display: inline-flex; align-items: center; width: 104px; height: 28px; border: 1px solid var(--edge); border-radius: 6px; background: var(--box); padding-right: 8px; }
 .box:focus-within { border-color: #3b82f6; box-shadow: 0 0 0 1px #3b82f6; }
 .box input { width: 0; flex: 1; height: 100%; border: 0; background: none; padding: 0 4px 0 8px; font-size: 13px; font-variant-numeric: tabular-nums; outline: 0; }
-.box input::placeholder { color: var(--faint); opacity: 1; }
+.box input::placeholder { color: var(--mute); opacity: 1; }
 .box span { font-size: 12px; color: var(--mute); white-space: nowrap; }
 .box.bad { border-color: var(--bad); }
 .box.wide { width: 128px; }
@@ -110,7 +110,7 @@ a { color: var(--blue-text); }
 #field { display: flex; flex-direction: column; overflow: hidden; }
 #stage { position: relative; flex: 0 1 auto; width: calc(100% - 24px); aspect-ratio: 1 / 1.035; min-height: 0; margin: 4px 12px; }
 #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-#over { touch-action: none; cursor: crosshair; }
+#over { touch-action: pan-y pinch-zoom; cursor: crosshair; }
 #over.on-robot { cursor: grab; }
 #over.dragging { cursor: grabbing; }
 #over:focus-visible { outline-offset: 2px; border-radius: 4px; }
