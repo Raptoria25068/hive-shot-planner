@@ -1,240 +1,202 @@
-/* HIVE Shot Planner: wires settings, the engine runner, the map, readout, summary and dialogs. */
-import { GROUPS, FIELDS, BALLS, state, saveVals, savePrefs, parseVal, toDisplay, fromDisplay, unitLabel, esc, outOfLimits,
-  BUILTIN, presets, savePreset, deletePreset, applyValues, shareUrl, readShareHash, tipped } from "./state.js";
-import { on, run, startRun, requestProbe, requestSolve, keyOf } from "./runner.js";
-import { initMap, setGeom, drawAll, drawOverlay, view, LAYERS, snapshotA, toggleLevel } from "./map.js";
-import { initSide, setSideGeom, playFlight, playTip } from "./side.js";
-import { initReadout, renderReadout, setSolves } from "./readout.js";
-import { renderSummary } from "./summary.js";
-import { toCsv, toJson, toJava, download } from "./export.js";
-import { initCalibrate, bindCalibrate, openCalibrate } from "./calibrate.js";
+/* Puts the page together: the parts, what each section shows, and what runs when something changes. */
+import { buildCtx, canStand, geometry, IN } from "../engine/index.js";
+import { $, BASICS, button, canAct, closeFloat, dropdown, float, fold, GROUPS, h, icon, iconButton, onFold, paintRows, row, segmented, toast } from "./controls.js";
+import { compare, comparing, currentMaps, redraw, showBall, showGeometry, showLayer, showMaps, showSpot } from "./field.js";
+import { LAYERS, SECTION_LAYERS } from "./layers.js";
+import { changed, defaults, engineSettings, PRESETS, tipped } from "./settings.js";
+import { freshBall, initShot, pickHarder, shownBall, shownSpot, showShot, waiting } from "./shot.js";
+import { drawSide, replay, sideGeometry, sideSpot, watchBall } from "./side.js";
+import { askScout, onFail, solveMaps, solveSpot } from "./solver.js";
+import { canRedo, canUndo, deletePreset, onChange, open, prefs, presets, readFile, readLink, redo, savePrefs, savePreset, setAll, settingsFile, shareLink, state, tipHive, undo } from "./store.js";
+import { matchInputs, matchPlan } from "./match.js";
+import * as whatIf from "./whatif.js";
+import * as tests from "./tests.js";
+import { download, javaName, toCsv, toJava, toJson } from "./export.js";
 
-const $ = (s, r = document) => r.querySelector(s);
-let GEOM = null;
+const SECTIONS = [["plan", "Plan"], ["whatif", "What if"], ["match", "Match"], ["shots", "Test shots"]];
+let done = false, layerBtn = null, compareBtn = null, undoBtn = null, redoBtn = null;
 
-/* ---------------- settings panel ---------------- */
-function fieldRow(f) {
-  const idn = "in-" + f.k;
-  if (f.type === "check") return `<div class="row check" id="row-${f.k}"><input type="checkbox" id="${idn}"${state.vals[f.k] ? " checked" : ""}><label for="${idn}">${esc(f.label)}</label></div>`;
-  if (f.type === "select") return `<div class="row wide" id="row-${f.k}"><label for="${idn}">${esc(f.label)}</label><select id="${idn}">${f.options.map(o => `<option value="${o[0]}"${state.vals[f.k] === o[0] ? " selected" : ""}>${esc(o[1])}</option>`).join("")}</select></div>`;
-  const ph = f.kind === "shot" ? "solve" : f.solve === false ? String(f.def) : "solve";
-  return `<div class="row" id="row-${f.k}"><label for="${idn}">${esc(f.label)}${f.sub ? `<small>${esc(f.sub)}</small>` : ""}</label>
-    <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="${idn}" placeholder="${esc(ph)}" value="${esc(toDisplay(f, state.vals[f.k]))}"><span class="unit">${esc(unitLabel(f))}</span></div>`;
+/* ---------- working things out ---------- */
+function passes() {
+  const now = engineSettings(state.vals), list = Object.entries(now).map(([key, P]) => ({ key, P }));
+  if (prefs.section === "match") for (const [key, P] of Object.entries(engineSettings(tipped(state.vals)))) list.push({ key: key + "+", P });
+  return list;
 }
-function buildInputs() {
-  const host = $("#inputs"), simple = state.prefs.mode === "simple";
-  let h = "";
-  if (simple) {
-    const essentials = GROUPS.flatMap(g => g.fields.filter(f => f.simple));
-    h = `<section class="grp panel open"><div class="grp-h"><span>Essentials</span></div><p class="grp-note">${esc(GROUPS[0].note)}</p><div class="rows">${essentials.map(fieldRow).join("")}</div></section>`;
+let queued = 0, solvedFor = "";
+/* One map run per frame at most, however fast a setting is changing. */
+function solve() {
+  const list = passes(), key = JSON.stringify(list);
+  if (key === solvedFor) return;
+  solvedFor = key; done = false;
+  cancelAnimationFrame(queued);
+  queued = requestAnimationFrame(() => solveMaps(list, (maps, rough, ms) => {
+    done = !rough;
+    showMaps(maps, rough);
+    if (done) { document.documentElement.dataset.mapMs = ms.toFixed(0); if (prefs.section === "match") plan(); }
+  }));
+}
+let geomKey = "";
+function shape() {
+  const P = Object.values(engineSettings(state.vals))[0], key = [P.hive, P.raised, P.otherRaised, P.hiveUp].join();
+  if (key === geomKey) return;
+  geomKey = key;
+  const g = geometry(buildCtx(P));
+  shape.now = g; showGeometry(g); sideGeometry(g);
+}
+function aim() {
+  waiting();
+  solveSpot({ P: engineSettings(state.vals), ...state.spot }, all => {
+    pickHarder(all); lastSpots = all; spotShown();
+  });
+}
+let lastSpots = null;
+function spotShown() {
+  if (!lastSpots || !lastSpots[shownBall()]) return;
+  const d = lastSpots[shownBall()];
+  showSpot(d); sideSpot(d);
+  if (prefs.section === "plan") showShot(lastSpots);
+}
+const plan = () => { const m = currentMaps(); if (m && Object.keys(m).some(k => k.endsWith("+"))) { const c = buildCtx(Object.values(m)[0].P); $("right").replaceChildren(h("div", { class: "part-head" }, h("h2", {}, "Plan")), matchPlan(m, (x, y) => canStand(c, x * IN, y * IN))); showLayer(prefs.matchLayer); } };
+
+/* ---------- actions ---------- */
+async function doReplay() {
+  const d = shownSpot();
+  if (!d?.path) return;
+  const P = engineSettings(state.vals)[shownBall()], inside = d.end === "in" ? await askScout({ type: "inside", P, x: d.x, y: d.y }) : null;
+  replay(d, inside, P.ballD / 2);
+}
+async function open3d() { const m = await import("./view3d.js"); m.open3d($("view3d"), shape.now, shownSpot()); }
+async function share() {
+  const link = shareLink();
+  try { await navigator.clipboard.writeText(link); toast("Link copied. It opens with these settings and this spot."); }
+  catch { float(shareBtn, "tip", [h("div", { style: "margin-bottom:6px" }, "Copy this link:"), h("input", { value: link, readonly: true, style: "width:240px", onfocus: e => e.target.select() })]); }
+}
+function toggleCompare() {
+  if (!comparing() && !done) { toast("Wait for the map to finish"); return; }
+  compare(!comparing());
+  compareBtn.setAttribute("aria-pressed", String(comparing()));
+  if (comparing()) toast("Now change a setting. The map shows what gets better or worse.");
+}
+const save = (name, text, type) => { download(name, text, type); toast(`Saved ${name}`); };
+function exportItems() {
+  const maps = currentMaps(), stands = (() => { if (!maps) return null; const c = buildCtx(Object.values(maps)[0].P); return (x, y) => canStand(c, x * IN, y * IN); })();
+  const each = make => () => { if (!done) { toast("Wait for the map to finish"); return; } for (const b of Object.keys(engineSettings(state.vals))) make(maps[b], b); };
+  const name = (m, b) => `hive-shots-${m.P.hive}-${m.P.raised === "far" ? "far" : "audience"}-${b}`;
+  return [{ head: "The whole map, for robot code" }, { label: "Java class", run: each((m, b) => save(javaName(m, b) + ".java", toJava(m, stands, b))) }, { label: "CSV table", run: each((m, b) => save(name(m, b) + ".csv", toCsv(m, stands), "text/csv")) }, { label: "JSON", run: each((m, b) => save(name(m, b) + ".json", toJson(m, stands, changed(state.vals), b), "application/json")) },
+    { head: "This plan" }, { label: "Settings file", run: () => save("hive-planner-settings.json", settingsFile(), "application/json") }];
+}
+function presetItems() {
+  const mine = presets(), load = vals => { setAll(vals); toast("Loaded. Undo brings your settings back."); };
+  const name = h("input", { placeholder: "Name", "aria-label": "Preset name", maxlength: 40 }), saveIt = () => { const n = name.value.trim(); if (n) { savePreset(n); closeFloat(); toast(`Saved “${n}”`); } };
+  name.addEventListener("keydown", e => { if (e.key === "Enter") saveIt(); });
+  return [{ head: "Start from" }, { label: "Defaults", run: () => load({}) }, ...Object.entries(PRESETS).map(([label, v]) => ({ label, run: () => load(v) })),
+    Object.keys(mine).length ? { head: "Yours" } : null, ...Object.entries(mine).map(([label, v]) => h("div", { style: "display:flex" }, h("button", { type: "button", role: "menuitem", onclick: () => { closeFloat(); load(v); } }, label), h("button", { type: "button", role: "menuitem", style: "width:30px", title: `Delete “${label}”`, "aria-label": `Delete ${label}`, onclick: () => { deletePreset(label); closeFloat(); toast(`Deleted “${label}”`); } }, icon("close", 14)))),
+    { head: "Save these settings" }, h("div", { class: "askname" }, name, button("Save", saveIt)), { label: "Open a settings file", run: () => $("file").click() }];
+}
+function opened(got, what) {
+  open(got);
+  if (got.ask) { whatIf.ask(got.ask); go("whatif"); }
+  toast(got.lost?.length ? `${what} It's from an older version, so this didn't carry over: ${got.lost.join(", ")}.` : what);
+}
+$("file").addEventListener("change", async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  try { opened(readFile(await f.text()), "Settings opened."); } catch { toast("That isn't a planner settings file"); }
+});
+
+/* ---------- top bar and rail ---------- */
+let shareBtn = null, themeBtn = null;
+function setTheme(t) {
+  prefs.theme = t; savePrefs(); document.documentElement.className = t;
+  document.querySelector("meta[name=theme-color]").content = t === "dark" ? "#0f172a" : "#ffffff";
+  themeBtn.replaceChildren(icon(t === "dark" ? "sun" : "moon")); themeBtn.title = themeBtn.dataset.title = t === "dark" ? "Light theme" : "Dark theme"; themeBtn.setAttribute("aria-label", themeBtn.title);
+  redraw(); drawSide(); if (prefs.section === "whatif") whatIf.draw(); if (prefs.section === "shots") tests.refreshTests(true);
+}
+/* Words on a wide screen, a picture on a phone. */
+const named = (pic, label) => [h("span", { class: "words" }, label), h("span", { class: "pic" }, icon(pic))];
+function buildTop() {
+  undoBtn = iconButton("undo", "Undo (Ctrl+Z)", undo); redoBtn = iconButton("redo", "Redo (Ctrl+Shift+Z)", redo);
+  shareBtn = button(named("share", "Share"), share, { title: "Copy a link to this plan", "aria-label": "Share", "aria-expanded": "false" });
+  themeBtn = iconButton("sun", "Light theme", () => setTheme(prefs.theme === "dark" ? "light" : "dark"));
+  const keys = iconButton("keys", "Keys", () => float(keys, "keys", h("dl", {}, [["← → ↑ ↓", "Move the robot 1 in, or 6 with Shift"], ["T", "Tip the HIVE"], ["C", "Compare"], ["R", "Replay the shot"], ["1 to 4", "Go to a section"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Redo"], ["↑ ↓ in a box", "Step the number, or scroll over it"]].map(([k, t]) => [h("dt", {}, h("kbd", {}, k)), h("dd", {}, t)]))));
+  keys.classList.add("long");
+  const gear = iconButton("gear", "Units", () => float(gear, "tip", [h("div", { class: "row" }, h("span", { class: "name" }, "Lengths"), h("div", { class: "ctl" }, unitSeg)), h("div", { class: "row" }, h("span", { class: "name" }, "Measured from"), h("div", { class: "ctl" }, fromSeg))]));
+  const flip = (k, seg) => v => { prefs[k] = v; savePrefs(); seg().paint(v); paintRows(); drawSide(); redraw(); spotShown(); if (prefs.section === "match") plan(); if (prefs.section === "whatif") whatIf.draw(); if (prefs.section === "shots") tests.refreshTests(true); };
+  const unitSeg = segmented("Lengths", [[false, "in"], [true, "cm"]], prefs.cm, flip("cm", () => unitSeg)), fromSeg = segmented("Measured from", [[false, "Corner"], [true, "Center"]], prefs.center, flip("center", () => fromSeg));
+  $("top").append(h("h1", {}, "HIVE Shot Planner"), dropdown(named("presets", "Presets"), presetItems, { "aria-label": "Presets" }), h("span", { class: "gap" }), undoBtn, redoBtn, shareBtn, dropdown(named("export", "Export"), exportItems, { "aria-label": "Export" }), keys, gear, themeBtn);
+  $("rail").append(...SECTIONS.map(([id, label]) => h("button", { type: "button", "data-s": id, onclick: () => go(id) }, icon(id, 20), label)));
+}
+
+/* ---------- sections ---------- */
+function buildField() {
+  layerBtn = dropdown(h("span"), () => SECTION_LAYERS[prefs.section].map(id => ({ label: LAYERS[id].label, on: id === layerNow(), run: () => { prefs[prefs.section === "match" ? "matchLayer" : "layer"] = id; savePrefs(); layerShown(); } })), { "aria-label": "What the map shows" });
+  compareBtn = button("Compare", toggleCompare, { title: "See what a change does to the map", "aria-pressed": "false" });
+  $("field-head").append(h("h2", {}, "Field"), h("span", { class: "gap" }), layerBtn, compareBtn, button("Tip the HIVE", tipHive, { title: "Swap which CELL is up" }));
+}
+const layerNow = () => { const k = prefs.section === "match" ? "matchLayer" : "layer", ok = SECTION_LAYERS[prefs.section] || SECTION_LAYERS.plan; return ok.includes(prefs[k]) ? prefs[k] : ok[0]; };
+function layerShown() { layerBtn.firstChild.textContent = LAYERS[layerNow()].label; showLayer(layerNow()); }
+function robot() {
+  const all = h("div", { class: "body" }, h("div", { class: "basics" }, BASICS.map(row)), GROUPS.filter(g => !g.hidden).map(g => {
+    const el = fold(g.id, g.title, () => [g.note ? h("p", {}, g.note) : null, ...g.fields.map(row)], () => { const d = defaults(); return g.fields.filter(f => state.vals[f.k] !== d[f.k]).length; });
+    el.dataset.g = g.id;
+    return el;
+  }));
+  return [h("div", { class: "part-head" }, h("h2", {}, "Robot")), all];
+}
+function go(id) {
+  if (comparing()) toggleCompare();
+  prefs.section = id; savePrefs(); closeFloat();
+  for (const b of $("rail").children) b.dataset.s === id ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
+  const wide = id === "whatif" || id === "shots";
+  for (const k of ["left", "field", "right"]) $(k).hidden = wide;
+  $("wide").hidden = !wide; $("main").scrollTop = 0;
+  if (id !== "whatif") whatIf.closeWhatIf();
+  if (id !== "shots") tests.closeTests();
+  if (wide) { $("wide").replaceChildren(); $("wide").setAttribute("aria-label", id === "shots" ? "Test shots" : "What if"); (id === "shots" ? tests.openTests : whatIf.openWhatIf)($("wide")); return; }
+  $("left").setAttribute("aria-label", id === "match" ? "Match" : "Robot"); $("right").setAttribute("aria-label", id === "match" ? "Plan" : "Shot");
+  if (id === "plan") {
+    $("left").replaceChildren(...robot()); $("right").replaceChildren(h("div", { class: "part-head" }, h("h2", {}, "Shot")));
+    paintRows(); if (lastSpots) spotShown();
   } else {
-    for (const g of GROUPS) {
-      h += `<details class="grp panel" id="grp-${g.id}"${g.open ? " open" : ""}><summary class="grp-h"><span>${esc(g.title)}</span><span class="chipct" id="ct-${g.id}" hidden></span></summary>
-        ${g.note ? `<p class="grp-note">${esc(g.note)}</p>` : ""}<div class="rows">${g.fields.map(fieldRow).join("")}</div></details>`;
-    }
+    $("left").replaceChildren(h("div", { class: "part-head" }, h("h2", {}, "Match")), matchInputs());
+    $("right").replaceChildren(h("div", { class: "part-head" }, h("h2", {}, "Plan")), h("div", { class: "body mute" }, "Working out both CELLS…"));
   }
-  h += `<div class="panel foot"><div class="legend-ins"><span><b>40-75</b> adjustable range</span><span><b>blank</b> solve for it</span><span><b>14</b> fixed value</span></div>
-    <div class="foot-btns"><button class="chip" type="button" id="modeBtn">${simple ? "Show all settings" : "Essentials only"}</button><button class="chip" type="button" id="reset">Reset all</button></div></div>`;
-  host.innerHTML = h;
-  Object.values(FIELDS).forEach(markRow);
-  updateCounts();
-}
-function markRow(f) {
-  const r = $("#row-" + f.k);
-  if (!r || f.type) return;
-  const p = parseVal(state.vals[f.k]);
-  r.classList.toggle("solve", p.mode === "blank" && f.solve !== false);
-  r.classList.toggle("range", p.mode === "range");
-  const past = outOfLimits(f, state.vals[f.k]);
-  r.classList.toggle("bad", p.mode === "bad" || past || (p.mode === "range" && f.kind !== "shot" && f.solve === false));
-  const input = r.querySelector("input");
-  if (input) input.title = past ? `Allowed: ${toDisplay(f, f.lo)} to ${toDisplay(f, f.hi)} ${unitLabel(f)}. The map uses the nearest limit.` : "";
-}
-function updateCounts() {
-  for (const g of GROUPS) {
-    const el = $("#ct-" + g.id);
-    if (!el) continue;
-    const n = g.fields.filter(f => !f.type && f.solve !== false && ["blank", "range"].includes(parseVal(state.vals[f.k]).mode)).length;
-    el.hidden = !n; el.textContent = `${n} to solve`;
-  }
-}
-function bindInputs() {
-  const host = $("#inputs");
-  host.addEventListener("input", e => {
-    const t = e.target, k = t.id?.replace(/^in-/, "");
-    if (!(k in FIELDS)) return;
-    const f = FIELDS[k];
-    if (f.type === "check") state.vals[k] = t.checked;
-    else if (f.type === "select") {
-      if (k === "ballType" && t.value !== "mixed") {
-        const prev = BALLS[state.vals.ballType] || BALLS.nectar, next = BALLS[t.value];
-        for (const key of ["ballD", "ballM"]) if (Number(state.vals[key]) === prev[key] || String(state.vals[key]).trim() === "") state.vals[key] = String(next[key]);
-        if ($("#in-ballD")) { $("#in-ballD").value = toDisplay(FIELDS.ballD, state.vals.ballD); $("#in-ballM").value = state.vals.ballM; }
-      }
-      state.vals[k] = t.value;
-    } else state.vals[k] = fromDisplay(f, t.value);
-    markRow(f); changed();
-  });
-  host.addEventListener("click", e => {
-    if (e.target.id === "modeBtn") { state.prefs.mode = state.prefs.mode === "simple" ? "advanced" : "simple"; savePrefs(); buildInputs(); }
-    if (e.target.id === "reset") { applyValues({}); buildInputs(); changed(); }
-  });
+  layerShown(); solve(); if (id === "match" && done) plan();
 }
 
-let debounce = 0;
-function changed() {
-  saveVals(); updateCounts();
-  clearTimeout(debounce);
-  debounce = setTimeout(startRun, 350);
-}
+/* ---------- keys ---------- */
+document.addEventListener("keydown", e => {
+  const typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== "checkbox", mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (mod && (k === "z" || k === "y") && !e.altKey) { e.preventDefault(); if (typing) e.target.blur(); (k === "y" || e.shiftKey ? redo : undo)(); return; }
+  if (typing || mod || e.altKey || $("view3d").open) return;
+  if (SECTIONS[+k - 1]) go(SECTIONS[+k - 1][0]);
+  else if (k === "t") tipHive();
+  else if (k === "r" && prefs.section === "plan") doReplay();
+  else if (k === "c" && !$("field").hidden) toggleCompare();
+  else if (k.startsWith("arrow") && !$("field").hidden && !e.target.closest("[role=radiogroup], .float, #over")) $("over").focus({ focusVisible: false });
+});
 
-/* ---------------- top bar: presets, share, export, units, calibrate ---------------- */
-function renderPresets() {
-  const saved = presets(), sel = $("#preset");
-  sel.innerHTML = `<option value="">Presets…</option><optgroup label="Starting points">${Object.keys(BUILTIN).map(n => `<option value="b:${esc(n)}">${esc(n)}</option>`).join("")}</optgroup>`
-    + (Object.keys(saved).length ? `<optgroup label="Saved">${Object.keys(saved).map(n => `<option value="s:${esc(n)}">${esc(n)}</option>`).join("")}</optgroup>` : "")
-    + `<optgroup label="Manage"><option value="save">Save current as…</option>${Object.keys(saved).length ? '<option value="delete">Delete a saved preset…</option>' : ""}<option value="import">Import from file…</option><option value="exportcfg">Export settings file</option></optgroup>`;
-}
-function bindTopBar() {
-  $("#preset").addEventListener("change", e => {
-    const v = e.target.value; e.target.value = "";
-    const after = () => { buildInputs(); changed(); toast("Preset loaded"); };
-    if (v.startsWith("b:")) { applyValues(BUILTIN[v.slice(2)]); after(); }
-    else if (v.startsWith("s:")) { applyValues(presets()[v.slice(2)] || {}); after(); }
-    else if (v === "save") { const name = prompt("Name this preset"); if (name && name.trim()) { savePreset(name.trim().slice(0, 40)); renderPresets(); toast(`Saved “${name.trim()}”`); } }
-    else if (v === "delete") { const name = prompt("Delete which preset?\n" + Object.keys(presets()).join("\n")); if (name && presets()[name]) { deletePreset(name); renderPresets(); toast(`Deleted “${name}”`); } }
-    else if (v === "import") $("#importFile").click();
-    else if (v === "exportcfg") download("hive-planner-settings.json", JSON.stringify({ tool: "Raptoria HIVE Shot Planner", values: state.vals }, null, 1), "application/json");
-  });
-  $("#importFile").addEventListener("change", async e => {
-    const file = e.target.files[0]; e.target.value = "";
-    if (!file) return;
-    try { const data = JSON.parse(await file.text()); applyValues(data.values || data); buildInputs(); changed(); toast("Settings imported"); }
-    catch { toast("That file isn't a planner settings file"); }
-  });
-  $("#shareBtn").addEventListener("click", async () => {
-    const url = shareUrl();
-    try { await navigator.clipboard.writeText(url); toast("Link copied: it opens with these settings"); }
-    catch { prompt("Copy this link", url); }
-  });
-  $("#exportSel").addEventListener("change", e => {
-    const v = e.target.value; e.target.value = "";
-    const far = run.current?.P.raised !== "aud";
-    const out = v === "csv" ? toCsv() : v === "json" ? toJson() : v === "java" ? toJava() : null;
-    if (!out) { if (v) toast("Wait for the map to finish"); return; }
-    const name = v === "java" ? `HiveShotTable${far ? "Far" : "Audience"}.java` : `hive-shots-${far ? "far" : "audience"}.${v}`;
-    download(name, out, v === "json" ? "application/json" : "text/plain");
-  });
-  $("#units").addEventListener("click", () => { state.prefs.units = state.prefs.units === "in" ? "cm" : "in"; savePrefs(); $("#units").textContent = state.prefs.units; buildInputs(); renderReadout(); });
-  $("#units").textContent = state.prefs.units;
-  $("#calBtn").addEventListener("click", openCalibrate);
-}
-
-/* ---------------- map controls ---------------- */
-function renderLayerTabs() {
-  $("#layers").innerHTML = LAYERS.map(l => `<button type="button" data-l="${l.id}" aria-pressed="${state.prefs.layer === l.id}">${esc(l.label)}</button>`).join("");
-}
-function bindMapControls() {
-  $("#layers").addEventListener("click", e => {
-    const b = e.target.closest("button"); if (!b) return;
-    state.prefs.layer = b.dataset.l; savePrefs(); renderLayerTabs(); drawAll();
-  });
-  $("#contours").checked = !!state.prefs.contours;
-  $("#contours").addEventListener("change", e => { state.prefs.contours = e.target.checked; savePrefs(); drawAll(); });
-  $("#snapA").addEventListener("click", () => {
-    if (snapshotA()) { state.prefs.layer = "cmp"; savePrefs(); renderLayerTabs(); drawAll(); toast("Snapshot A saved: change settings to compare"); }
-    else toast("Wait for the map to finish");
-  });
-  $("#legend").addEventListener("click", e => { const b = e.target.closest("[data-level]"); if (b) toggleLevel(+b.dataset.level); });
-}
-
-/* ---------------- inspection ---------------- */
-let solves = null, restT = 0;
-const active = () => view.hover || view.pin;
-function inspect(withSolve) {
-  requestProbe(active());
-  renderReadout(); drawOverlay();
-  clearTimeout(restT);
-  if (withSolve) restT = setTimeout(() => requestSolve(active()), 450);
-}
-function bindReadoutButtons() {
-  $("#out").addEventListener("click", async e => {
-    const b = e.target.closest("[data-act]"); if (!b) return;
-    if (b.dataset.act === "replay") playFlight();
-    if (b.dataset.act === "tip") {
-      playTip(() => {
-        state.vals = tipped(state.vals);
-        for (const k of ["raised", "otherRaised"]) { const s = $("#in-" + k); if (s) s.value = state.vals[k]; }
-        saveVals(); startRun(); toast("HIVE tipped: now aiming at the other CELL");
-      });
-    }
-    if (b.dataset.act === "3d" && GEOM && run.current) {
-      $("#view3d").showModal();
-      const { open3d } = await import("./view3d.js");
-      open3d($("#stage3d"), GEOM, view.detail, run.current.P, view.pin);
-    }
-  });
-  $("#view3d").addEventListener("click", async e => {
-    const act = e.target.dataset.act;
-    if (act === "close3d") { $("#view3d").close(); (await import("./view3d.js")).close3d(); }
-    if (act === "replay3d") (await import("./view3d.js")).replay3d();
-  });
-}
-
-/* ---------------- runner events ---------------- */
-function bindRunner() {
-  on("start", () => { view.detail = null; renderSummary($("#cov")); drawAll(); inspect(true); });
-  on("geom", g => { GEOM = g; setGeom(g); setSideGeom(g, run.current.P); renderReadout(); });
-  let cellsQueued = false;
-  on("cells", () => { if (cellsQueued) return; cellsQueued = true; requestAnimationFrame(() => { cellsQueued = false; drawAll(); if (!view.detail) renderReadout(); }); });
-  on("passDone", () => { renderSummary($("#cov")); drawAll(); });
-  on("done", () => { renderSummary($("#cov")); status("Map ready", 1); setTimeout(() => status("Map ready", null), 900); });
-  on("sweeps", () => renderSummary($("#cov")));
-  on("progress", (f, t) => status(t, f));
-  on("error", msg => { status("Engine error: " + String(msg).split("\n")[0], null); console.error(msg); });
-  on("probe", (id, d) => {
-    if (id !== keyOf(active())) return;
-    const fresh = !view.detail || view.detail.x !== d.x || view.detail.y !== d.y;
-    view.detail = d;
-    renderReadout();
-    if (fresh && !view.hover) playFlight(); else drawOverlay();
-  });
-  on("solveStart", (key, pending) => { solves = { key, parts: {}, pending }; setSolves(solves); renderReadout(); });
-  on("solvePart", (key, part) => { if (solves && solves.key === key) { solves.parts[part.key] = part; renderReadout(); } });
-  on("solveDone", key => { if (solves && solves.key === key) { solves.pending = false; renderReadout(); } });
-}
-
-function status(text, frac) {
-  $("#stat").textContent = text;
-  $("#prog").style.transform = `scaleX(${frac == null ? 0 : frac})`;
-}
-let toastT = 0;
-function toast(text) {
-  const t = $("#toast");
-  t.textContent = text; t.classList.add("show");
-  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), 2600);
-}
-
-/* ---------------- calibration apply ---------------- */
-function applyCalibration(values, lowerAero) {
-  for (const k of ["eff", "cd", "magnus"]) if (k in values) state.vals[k] = String(+values[k].toFixed(k === "eff" ? 1 : 3));
-  if (lowerAero) state.vals.eAero = "5";
-  buildInputs(); changed();
-  toast("Calibration applied");
-}
-
-/* ---------------- boot ---------------- */
-const shared = readShareHash();
-if (shared) { applyValues(shared); history.replaceState(null, "", location.pathname); }
-buildInputs(); bindInputs();
-renderPresets(); bindTopBar();
-renderLayerTabs(); bindMapControls();
-initMap({ wrap: $("#fw"), base: $("#base"), heat: $("#heat"), ov: $("#ov"), tip: $("#tip"), legend: $("#legend") },
-  { pin: () => inspect(true), hover: () => inspect(false) });
-initSide(null, drawOverlay);
-initReadout($("#out"));
-initCalibrate($("#calib"), applyCalibration); bindCalibrate();
-bindReadoutButtons();
-bindRunner();
-startRun();
-if (shared) toast("Opened with shared settings");
+/* ---------- start ---------- */
+onFail(msg => { console.error(msg); toast("Something went wrong working that out. Reload the page to try again."); });
+onChange(what => {
+  canAct(undoBtn, canUndo() ? "" : "Nothing to undo"); canAct(redoBtn, canRedo() ? "" : "Nothing to redo");
+  if (what.vals) { freshBall(); paintRows(); shape(); if (!$("field").hidden) solve(); }
+  if (what.vals || what.spot) { showSpotMoved(); aim(); }
+  if (prefs.section === "whatif" && (what.vals || what.whole)) whatIf.refresh();
+  if (prefs.section === "shots") tests.refreshTests(what.whole);
+});
+/* The robot moves right away; its shot follows a moment later. */
+function showSpotMoved() { showSpot(lastSpots?.[shownBall()] && lastSpots[shownBall()].x === state.spot.x && lastSpots[shownBall()].y === state.spot.y ? lastSpots[shownBall()] : { heading: lastSpots?.[shownBall()]?.heading }); }
+onFold(savePrefs);
+initShot($("right"), {
+  replay: doReplay, open3d, ball: spotShown,
+  ask: k => { whatIf.ask(k); go("whatif"); },
+});
+watchBall(showBall);
+buildTop(); buildField();
+canAct(undoBtn, "Nothing to undo"); canAct(redoBtn, "Nothing to redo");
+const linked = readLink(location.hash);
+setTheme(prefs.theme); shape(); go(linked ? "plan" : prefs.section); aim();
+if (linked) { history.replaceState(null, "", location.pathname + location.search); opened(linked, "Opened the plan from that link."); }
+else if (/#(plan|cfg)=/.test(location.hash)) toast("That link is damaged, so nothing was loaded.");
+addEventListener("hashchange", () => { const l = readLink(location.hash); if (l) { history.replaceState(null, "", location.pathname + location.search); opened(l, "Opened the plan from that link."); } });

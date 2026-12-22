@@ -39,9 +39,9 @@ function room(c, S, b) {
     return ok;
   };
   return works(0, 0, 0) && {
-    hood: [reach(d => works(-d, 0, 0), 1, 15), reach(d => works(d, 0, 0), 1, 15)],
+    hood: [reach(d => works(-d, 0, 0), 1, 40), reach(d => works(d, 0, 0), 1, 40)],
     rpm: [reach(d => works(0, -d, 0), 40, 1000), reach(d => works(0, d, 0), 40, 1000)],
-    heading: [reach(d => works(0, 0, -d), 1, 15), reach(d => works(0, 0, d), 1, 15)],
+    heading: [reach(d => works(0, 0, -d), 1, 40), reach(d => works(0, 0, d), 1, 40)],
   };
 }
 

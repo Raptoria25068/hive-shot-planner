@@ -1,99 +1,98 @@
-/* Lookup-table export from the main map: CSV, JSON (with the settings used), and a Java class with
-   bilinear interpolation for robot code. Grid in field inches; NaN where no shot scores. */
-import { run } from "./runner.js";
-import { changedVals } from "./state.js";
+/* Tables for robot code, from the finished map: CSV, JSON, and a Java class that looks up any spot. */
+import { AT, PER, WHYS } from "./solver.js";
+import { LEVEL_NAMES, levelOf } from "./layers.js";
 
-const LEVELS = ["none", "possible", "likely", "guaranteed"];
-
-function table() {
-  const cur = run.current;
-  if (!cur || !cur.passDone.main) return null;
-  const n = cur.xs.length, rows = [];
-  const grid = key => cur.ys.map((_, j) => cur.xs.map((_, i) => { const c = cur.passes.main[j][i]; return c && c.l >= 1 && isFinite(c[key]) ? c[key] : NaN; }));
+/* map: one ball's { xs, n, data, P }. stands(x, y): whether a robot fits there. */
+function table(map, stands) {
+  const { xs, n, data, P } = map, rows = [], at = (i, j, k) => data[(j * n + i) * PER + k];
+  const aim = [P.hive === "red" ? 72 - 12.75 : 72 + 12.75, 72 + (P.raised === "far" ? 1 : -1) * 18.58];   // over the open end of the CELL
+  const deg = r => r * 180 / Math.PI, turn = d => ((d + 540) % 360) - 180;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const c = cur.passes.main[j][i];
-    if (!c || c.l < 0) continue;
-    rows.push({ x: cur.xs[i], y: cur.ys[j], level: LEVELS[c.l], hood: c.l >= 1 ? c.a : NaN, rpm: c.l >= 1 ? c.r : NaN, p: c.l >= 1 ? c.p : 0, t: c.l >= 1 ? c.t : NaN, ev: c.l >= 1 ? c.ev : NaN, burst: c.bk ?? 0 });
+    const chance = at(i, j, AT.chance), hit = chance >= 0.2, heading = deg(at(i, j, AT.heading));
+    if (!(chance === chance)) continue;
+    rows.push({ i, j, x: xs[i], y: xs[j], fits: stands(xs[i], xs[j]), chance, score: hit ? chance : NaN, hood: hit ? at(i, j, AT.hood) : NaN, rpm: hit ? at(i, j, AT.rpm) : NaN, heading: hit ? (heading + 360) % 360 : NaN,
+      lead: hit ? turn(heading - deg(Math.atan2(aim[1] - xs[j], aim[0] - xs[i]))) : NaN, time: hit ? at(i, j, AT.time) : NaN, why: hit ? "" : WHYS[at(i, j, AT.why)] });
   }
-  return { cur, rows, xs: cur.xs, ys: cur.ys, hood: grid("a"), rpm: grid("r"), p: grid("p") };
+  return { xs, n, P, rows, aim };
 }
+const num = (v, d) => (Number.isFinite(v) ? Number(v.toFixed(d)) : null), text = (v, d) => (Number.isFinite(v) ? v.toFixed(d) : "");
+const stamp = () => new Date().toISOString().slice(0, 10);
+const SIDE = { far: "far", aud: "audience" };
 
-const num = (v, d) => isFinite(v) ? Number(v).toFixed(d) : "";
-const stamp = () => new Date().toISOString().slice(0, 16).replace("T", " ");
-
-export function toCsv() {
-  const t = table(); if (!t) return null;
-  const head = "x_in,y_in,level,hood_deg,flywheel_rpm,hit_chance,flight_s,entry_speed_mps,burst_scored";
-  return [head, ...t.rows.map(r => [num(r.x, 2), num(r.y, 2), r.level, num(r.hood, 2), num(r.rpm, 0), num(r.p, 3), num(r.t, 3), num(r.ev, 2), r.burst].join(","))].join("\n") + "\n";
+export function toCsv(map, stands) {
+  const { rows } = table(map, stands);
+  return ["x_in,y_in,chance,level,hood_deg,flywheel_rpm,heading_deg,flight_s", ...rows.filter(r => r.fits).map(r => [text(r.x, 2), text(r.y, 2), text(r.chance, 4), LEVEL_NAMES[levelOf(r.chance)].toLowerCase(), text(r.hood, 2), text(r.rpm, 0), text(r.heading, 2), text(r.time, 3)].join(","))].join("\n") + "\n";
 }
-
-export function toJson() {
-  const t = table(); if (!t) return null;
-  const P = t.cur.P;
+export function toJson(map, stands, settings, ball) {
+  const { rows, P } = table(map, stands);
   return JSON.stringify({
-    generated: stamp(), tool: "Raptoria HIVE Shot Planner (BIOBUZZ)",
-    target: { hive: P.hive, raised: P.raised }, settings: changedVals(),
-    units: { position: "in", hood: "deg", flywheel: "rpm" },
-    xs: t.xs, ys: t.ys, spots: t.rows,
-  }, (k, v) => (typeof v === "number" && !isFinite(v) ? null : v), 1);
+    tool: "HIVE Shot Planner", made: stamp(), hive: P.hive, raisedCell: SIDE[P.raised], ball, settings,
+    about: "Robot-center spots in inches from the red, audience-side corner: x toward blue, y away from the audience. Heading 0 faces blue, 90 faces away from the audience. chance is the share of balls that go in. No hood, rpm or heading where that is under 0.2.",
+    spots: rows.filter(r => r.fits).map(r => ({ x: num(r.x, 2), y: num(r.y, 2), chance: num(r.chance, 4), hood: num(r.hood, 2), rpm: num(r.rpm, 0), heading: num(r.heading, 2), flight: num(r.time, 3) })),
+  }, null, 1);
 }
-
-export function toJava() {
-  const t = table(); if (!t) return null;
-  const P = t.cur.P, side = P.raised === "far" ? "Far" : "Audience";
-  const arr = a => "{" + a.map(v => isFinite(v) ? Number(v).toFixed(2) : "Double.NaN").join(", ") + "}";
-  const arr2 = g => "{\n" + g.map(row => "      " + arr(row)).join(",\n") + "\n  }";
+export const javaName = (map, ball) => `HiveShots${map.P.hive === "red" ? "Red" : "Blue"}${map.P.raised === "far" ? "Far" : "Audience"}${ball === "nectar" ? "Nectar" : "Pollen"}`;
+export function toJava(map, stands, ball) {
+  const { xs, n, P, rows, aim } = table(map, stands), name = javaName(map, ball);
+  const grid = (k, d) => { const g = Array.from({ length: n }, () => Array(n).fill("NaN")); for (const r of rows) if (Number.isFinite(r[k])) g[r.j][r.i] = r[k].toFixed(d); return "{\n" + g.map(q => "    {" + q.join(", ") + "}").join(",\n") + "\n  }"; };
   return `/**
- * HIVE shot lookup for the ${P.hive} HIVE with its ${P.raised === "far" ? "far-side" : "audience-side"} CELL raised.
- * Generated ${stamp()} by the Raptoria HIVE Shot Planner (BIOBUZZ).
+ * Hood, flywheel and heading for shots into the ${P.hive} HIVE with its ${SIDE[P.raised]} CELL up, shooting ${ball.toUpperCase()}.
+ * Made ${stamp()} with the HIVE Shot Planner: https://raptoria25068.github.io/hive-shot-planner/
  *
- * Positions are robot-center field coordinates in inches: origin at the red-alliance,
- * audience-side corner, +x toward blue, +y away from the audience. Tables are [yIndex][xIndex].
- * Double.NaN marks spots with no scoring shot; hood(x, y) and rpm(x, y) interpolate bilinearly
- * and return NaN when any surrounding grid point has no shot.
+ * Positions are the robot's center in inches from the red, audience-side corner: x toward blue, y away
+ * from the audience. Every method returns NaN where fewer than 20 shots in 100 would go in.
+ * Check chance() before you shoot.
  */
-public final class HiveShotTable${side} {
-  private HiveShotTable${side}() {}
+public final class ${name} {
+  private ${name}() {}
 
-  public static final double[] X_IN = ${arr(t.xs)};
-  public static final double[] Y_IN = ${arr(t.ys)};
+  private static final double NaN = Double.NaN;
+  private static final double FIRST = ${xs[0].toFixed(4)}, STEP = ${(xs[1] - xs[0]).toFixed(6)};
+  private static final double AIM_X = ${aim[0].toFixed(2)}, AIM_Y = ${aim[1].toFixed(2)};
 
-  /** Hood angle above horizontal, degrees. */
-  public static final double[][] HOOD_DEG = ${arr2(t.hood)};
+  /** Hood angle, in degrees above flat. */
+  public static double hood(double x, double y) { return look(Hood.TABLE, x, y); }
 
-  /** Flywheel speed set before the shot, rpm. */
-  public static final double[][] FLYWHEEL_RPM = ${arr2(t.rpm)};
+  /** Flywheel speed to be at before the ball goes in, in rpm. */
+  public static double rpm(double x, double y) { return look(Rpm.TABLE, x, y); }
 
-  /** Chance a ball scores with the planner's error settings, 0 to 1. */
-  public static final double[][] HIT_CHANCE = ${arr2(t.p)};
-
-  public static double hood(double xIn, double yIn) { return interp(HOOD_DEG, xIn, yIn); }
-  public static double rpm(double xIn, double yIn) { return interp(FLYWHEEL_RPM, xIn, yIn); }
-  public static double hitChance(double xIn, double yIn) { return interp(HIT_CHANCE, xIn, yIn); }
-
-  private static double interp(double[][] t, double x, double y) {
-    int i = cell(X_IN, x), j = cell(Y_IN, y);
-    double fx = frac(X_IN, i, x), fy = frac(Y_IN, j, y);
-    double a = t[j][i], b = t[j][i + 1], c = t[j + 1][i], d = t[j + 1][i + 1];
-    if (Double.isNaN(a) || Double.isNaN(b) || Double.isNaN(c) || Double.isNaN(d)) return Double.NaN;
-    return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+  /** Heading for the shooter, in degrees: 0 faces blue, 90 faces away from the audience. */
+  public static double heading(double x, double y) {
+    return Math.toDegrees(Math.atan2(AIM_Y - y, AIM_X - x)) + look(Lead.TABLE, x, y);
   }
-  private static int cell(double[] axis, double v) {
-    int k = 0;
-    while (k < axis.length - 2 && v > axis[k + 1]) k++;
-    return k;
+
+  /** Share of shots that should go in, 0 to 1. */
+  public static double chance(double x, double y) { return look(Chance.TABLE, x, y); }
+
+  /** Reads a table between its points. */
+  private static double look(double[][] table, double x, double y) {
+    double u = (x - FIRST) / STEP, v = (y - FIRST) / STEP;
+    if (!(u >= -0.5 && v >= -0.5 && u <= table.length - 0.5 && v <= table.length - 0.5)) return NaN;
+    u = Math.max(0, Math.min(table.length - 1, u));
+    v = Math.max(0, Math.min(table.length - 1, v));
+    int i = Math.min((int) u, table.length - 2), j = Math.min((int) v, table.length - 2);
+    double a = u - i, b = v - j;
+    double low = mix(table[j][i], table[j][i + 1], a), high = mix(table[j + 1][i], table[j + 1][i + 1], a);
+    return mix(low, high, b);
   }
-  private static double frac(double[] axis, int k, double v) {
-    return Math.max(0, Math.min(1, (v - axis[k]) / (axis[k + 1] - axis[k])));
-  }
+  private static double mix(double p, double q, double f) { return f == 0 ? p : f == 1 ? q : p + f * (q - p); }
+
+  // Rows go up the field, away from the audience. Columns go toward blue. Each table is in a class of its
+  // own because Java limits how much one class can set up.
+  private static final class Hood { static final double[][] TABLE = ${grid("hood", 2)}; }
+
+  private static final class Rpm { static final double[][] TABLE = ${grid("rpm", 0)}; }
+
+  // Degrees to add to the direction of the open end of the CELL.
+  private static final class Lead { static final double[][] TABLE = ${grid("lead", 2)}; }
+
+  private static final class Chance { static final double[][] TABLE = ${grid("score", 3)}; }
 }
 `;
 }
 
-export function download(name, text, type) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const a = document.createElement("a");
-  a.href = url; a.download = name;
-  document.body.append(a); a.click(); a.remove();
+export function download(name, content, type = "text/plain") {
+  const url = URL.createObjectURL(new Blob([content], { type })), a = document.createElement("a");
+  a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
