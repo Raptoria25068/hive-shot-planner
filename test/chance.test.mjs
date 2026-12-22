@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { engine, settings, asFired, NECTAR, IN, DEG } from "./helpers.mjs";
 import { simulate, random } from "./reference.mjs";
+import { together } from "../engine/chance.js";
 
 const solve = (P, x, y) => { const c = engine.buildCtx(P); return [c, engine.evalCell(c, x * IN, y * IN)]; };
 
@@ -32,11 +33,25 @@ test("Guaranteed spots really score at least 99 times in 100", () => {
   }
 });
 
-test("a shot that has to squeeze past the other HIVE isn't called Guaranteed", () => {
-  // The old engine said 100% here. It ignored that small errors send the ball into blue's CELL.
-  const P = settings(), [c, r] = solve(P, 81, 45), real = simulate(P, asFired(c, r, 81, 45), 1000).share;
-  assert.ok(real < 0.9 && r.chance < 0.9, `says ${r.chance}, really ${real}`);
-  assert.ok(r.best.hit > 0.1 && r.best.closest.what === "otherLow");
+test("beside the HIVE, the shot is aimed to one side to get past both CELLS", () => {
+  // Aimed at the middle, the ball clips the front rim of its own CELL on the way up. The old engine said 100%.
+  const P = settings(), [c, r] = solve(P, 81, 45), b = r.best, S = r.S;
+  const middle = engine.aimSpeed(c, S, [c.M0[0], c.M0[1] + 6 * IN * c.wH[1], c.M0[2] + 6 * IN * c.wH[2]], b.alpha);
+  const path = new Float64Array(3 * 400), n = engine.fly(c, engine.launch(c, S, b.alpha, middle.v, middle.psi, false), "mouth", { path }).n;
+  assert.ok(engine.closestPass(c, c.tq, path, n).gap < 0, "the middle clips the rim");
+  assert.ok(simulate(P, { x: 81, y: 45, hood: b.alpha, heading: middle.psi, rpm: middle.v / c.vPerRpm, vPerRpm: c.vPerRpm, spinPerMps: c.roll / c.re }, 400).share < 0.4);
+  const real = simulate(P, asFired(c, r, 81, 45), 1000).share;
+  assert.ok(real > 0.8 && real < 0.95 && Math.abs(r.chance - real) < 0.04, `says ${r.chance}, really ${real}`);
+});
+
+test("ways to miss that share a cause are counted together", () => {
+  const R = random(9), way = (d, ...m) => ({ d, m, sig: Math.hypot(...m) });
+  for (const ways of [[way(1, 1, 0, 0), way(0.5, 0.9, 0.3, 0)], [way(0.2, 1, 0, 0), way(0.4, -1, 0.5, 0), way(1, 0, 0.3, 1)], [way(0.5, 1, 1, 0), way(0.5, 2, 2, 0)]]) {
+    let n = 0; const N = 40000;
+    for (let i = 0; i < N; i++) { const z = [R.n(), R.n(), R.n()]; if (ways.every(w => w.d + w.m.reduce((a, m, k) => a + m * z[k], 0) > 0)) n++; }
+    const p = together(ways)(ways.map(w => w.d));
+    assert.ok(Math.abs(p - n / N) < 0.012, `${p} against ${n / N}`);
+  }
 });
 
 const beaten = (change, places) => {

@@ -1,6 +1,6 @@
 /* From errors to a chance. Every error is a bell curve whose ± value covers 19 shots in 20. Each one
    moves the landing point in the opening, and the ball's path past the HIVES, by a known amount per unit. */
-import { fly } from "./flight.js";
+import { fly, STEP } from "./flight.js";
 import { closestPass } from "./hive.js";
 
 /* Chance that a normal value lands more than z spreads above its mean. */
@@ -89,9 +89,19 @@ function errorsAt(c, S, o) {
       if (e.vel) { add("speed", [[VX, e.vel]]); add("speed", [[VY, e.vel]]); }
       if (e.rot) add("turn", [[VX, -ry * e.rot], [VY, rx * e.rot]]);
     }
+    // Turning adds the same speed either way round, so it counts as one more spread on top of the driving.
+    else if (c.speed > 1e-9 && c.om) add("turn", [[VX, -ry * c.om], [VY, rx * c.om]]);
     if (e.time && c.lead) add("release", [], [S.vrx * e.time, S.vry * e.time, 0], c.om * e.time);
   }
   return out;
+}
+
+/* What the planner can change to aim elsewhere, in the same form: speed (or the hood, if the wheel only
+   has one speed), then heading. */
+function movesAt(c, S, o) {
+  const heading = { f: c.moving ? [[VX, S.vry], [VY, -S.vrx]] : [], turn: 1 };
+  if (c.rpmFixed) return [{ f: c.hoodFixed ? [] : [[UP, 1]], turn: 0 }, heading];
+  return [{ f: [[ALONG, 1], [LIFT, c.spinLift / o.v]], turn: 0 }, heading];
 }
 
 /* Works out how the landing point spreads. Adds to the shot: errors with their landing shifts,
@@ -124,23 +134,25 @@ export function spread(c, S, o) {
   const d = o.d, N = c.nH, w = c.wH;
   const shift = (x, y, z) => { const k = (x * N[0] + y * N[1] + z * N[2]) / o.dn; return [x - d[0] * k, (y - d[1] * k) * w[1] + (z - d[2] * k) * w[2]]; };
   o.errors = errorsAt(c, S, o);
+  o.moves = movesAt(c, S, o);
   let c11 = 0, c12 = 0, c22 = 0;
   // A steeper or flatter arrival also changes how much room the rim takes, along with the landing point.
   const vary = [0, 0, 0, 0, 0], with1 = [0, 0, 0, 0, 0], with2 = [0, 0, 0, 0, 0];
-  for (const e of o.errors) {
+  const work = e => {
     let gs = 0, gw = 0;
     for (const [k, a] of e.f) { gs += a * o.J[k][0]; gw += a * o.J[k][1]; }
     const px = (e.p ? e.p[0] : 0) - e.turn * (tr.y - S.cy), py = (e.p ? e.p[1] : 0) + e.turn * (tr.x - S.cx), pz = e.p ? e.p[2] : 0;
     if (px || py || pz) { const q = shift(px, py, pz); gs += q[0]; gw += q[1]; }
     e.g = [gs, gw];
+    e.in = [0, 1, 2, 3, 4].map(k => { let di = 0; for (const [f, a] of e.f) di += a * o.dIns[f][k]; return di; });
+    e.m = e.in.map((di, k) => c.edges[k][0] * gs + c.edges[k][1] * gw - di);
+  };
+  o.moves.forEach(work);
+  for (const e of o.errors) {
+    work(e);
+    const [gs, gw] = e.g;
     c11 += gs * gs; c12 += gs * gw; c22 += gw * gw;
-    for (let k = 0; k < 5; k++) {
-      let di = 0;
-      for (const [f, a] of e.f) di += a * o.dIns[f][k];
-      const m = c.edges[k][0] * gs + c.edges[k][1] * gw - di;
-      (e.m ||= [])[k] = m;
-      vary[k] += m * m; with1[k] += di * gs; with2[k] += di * gw;
-    }
+    for (let k = 0; k < 5; k++) { vary[k] += e.m[k] * e.m[k]; with1[k] += e.in[k] * gs; with2[k] += e.in[k] * gw; }
   }
   o.c11 = c11; o.c12 = c12; o.c22 = c22;
   const det = Math.max(c11 * c22 - c12 * c12, 1e-14);
@@ -165,14 +177,14 @@ export function insetsFor(c, d) {
   return out;
 }
 
-/* Twelve ways a robot that doesn't lead its shots could be moving, as extra ball speed. */
+/* The ways a robot that doesn't lead its shots could be moving, as extra ball speed: driving in any
+   direction, or only turning one way or the other. */
+const WAYS = 24, FEW = 8;
 function drifts(c, S, o) {
   if (!c.anyWay) return [[0, 0]];
-  const rx = o.L.ex - S.cx, ry = o.L.ey - S.cy;
-  return Array.from({ length: 12 }, (_, k) => {
-    const a = Math.PI * k / 6, om = k % 2 ? c.om : -c.om;
-    return [c.speed * Math.cos(a) - om * ry, c.speed * Math.sin(a) + om * rx];
-  });
+  const rx = o.L.ex - S.cx, ry = o.L.ey - S.cy, n = c.dt > STEP ? FEW : WAYS;
+  if (c.speed < 1e-9) return [c.om, -c.om].map(om => [-om * ry, om * rx]);
+  return Array.from({ length: n }, (_, k) => [c.speed * Math.cos(2 * Math.PI * k / n), c.speed * Math.sin(2 * Math.PI * k / n)]);
 }
 
 /* Where the balls land when nothing else is off: one entry for each ball in a row and each drift.
@@ -198,16 +210,21 @@ function flyDrifts(c, S, o) {
   });
 }
 
-/* Share of balls expected to miss the opening, as a sum over its edges: quick, smooth, and close to
-   exact when misses are rare. Used to compare shots. */
+/* Share of balls expected to miss the opening, from the chance of missing over each edge: quick, smooth,
+   and close to exact when misses are rare. Used to compare shots. */
 export function roughMiss(c, o, s, w) {
   const E = c.edges, n = o.lands.length;
-  let sum = 0;
-  for (let k = 0; k < 5; k++) {
-    const T = o.edges[k], sig = o.edgeSpread[k], gap = E[k][0] * s + E[k][1] * w - E[k][2] - o.ins[k] - (o.off ? o.off[k] : 0);
-    for (let j = 0; j < n; j++) sum += tail(Math.min((gap + T[0] * o.lands[j].ds + T[1] * o.lands[j].dw) / sig, 36));
+  let total = 0;
+  for (let j = 0; j < n; j++) {
+    let sum = 0, inside = 1;
+    for (let k = 0; k < 5; k++) {
+      const T = o.edges[k], gap = E[k][0] * s + E[k][1] * w - E[k][2] - o.ins[k] - (o.off ? o.off[k] : 0);
+      const miss = tail(Math.min((gap + T[0] * o.lands[j].ds + T[1] * o.lands[j].dw) / o.edgeSpread[k], 36));
+      sum += miss; inside *= 1 - miss;
+    }
+    total += sum < 1e-6 ? sum : 1 - inside;
   }
-  return sum / n;
+  return total / n;
 }
 
 /* Flies the shot with every error off by its amount in `by`, in spreads. */
@@ -251,7 +268,7 @@ function trueDistance(c, S, o, z, push, sig, margin, path) {
 }
 
 /* Chance for each landing to go through the opening. */
-export function throughOpening(c, S, o) {
+function throughOpening(c, S, o) {
   o.off = [0, 0, 0, 0, 0];       // how far off the straight line each edge turned out to be
   const edges = o.edges.map((E, k) => {
     const z = (c.edges[k][0] * o.s + c.edges[k][1] * o.w - c.edges[k][2] - o.ins[k]) / o.edgeSpread[k];
@@ -277,34 +294,127 @@ export function throughOpening(c, S, o) {
   return o.lands.map(l => insideChance(poly, o.s + l.ds, o.w + l.dw, o.c11, o.c12, o.c22));
 }
 
-/* Chance of hitting a CELL or the frame on the way, from the closest pass and how much it varies. */
+/* Finds what the ball could hit on the way: each CELL's and the frame's clearance, and how every error
+   moves it. Sets o.hit, the chance of hitting anything. */
 export function hitChance(c, S, o) {
   const path = c.path0, n = o.tr.n;
-  let clear = 1;
-  o.closest = null;
+  o.nearby = []; o.closest = null; o.hit = 0;
   if (c.anyWay) flyDrifts(c, S, o);
   for (const [name, solid] of c.solids) {
     const at = closestPass(c, solid, path, n);
     if (!at) continue;
     const i = Math.min(at.at + Math.round(at.f), o.reach), j = 3 * i;
-    const shiftAlong = (k, a) => a * ((c.paths[k][j] - path[j]) * at.nx + (c.paths[k][j + 1] - path[j + 1]) * at.ny + (c.paths[k][j + 2] - path[j + 2]) * at.nz) / o.steps[k];
-    let v = 0;
-    const push = o.errors.map(e => {
+    const shiftAlong = (k, a) => o.steps[k] ? a * ((c.paths[k][j] - path[j]) * at.nx + (c.paths[k][j + 1] - path[j + 1]) * at.ny + (c.paths[k][j + 2] - path[j + 2]) * at.nz) / o.steps[k] : 0;
+    const pushOf = e => {
       let g = e.turn * (-(path[j + 1] - S.cy) * at.nx + (path[j] - S.cx) * at.ny);
       if (e.p) g += e.p[0] * at.nx + e.p[1] * at.ny + e.p[2] * at.nz;
-      for (const [k, a] of e.f) if (o.steps[k]) g += shiftAlong(k, a);
-      v += g * g;
+      for (const [k, a] of e.f) g += shiftAlong(k, a);
       return g;
-    });
-    const sig = Math.sqrt(Math.max(v, 1e-10));
-    const z = at.gap / sig;
-    let gap = at.gap, hit = 0;
-    if (c.anyWay) for (const t of o.drift) hit += t ? tail((closestPass(c, solid, t.path, t.n)?.gap ?? 1) / sig) / o.drift.length : 0;
-    else if (z > 0.1 && z < 4) gap = sig * trueDistance(c, S, o, z, push, sig, t => closestPass(c, solid, c.spare, t.n)?.gap ?? null, c.spare);
-    if (!c.anyWay) hit = tail(gap / sig);
-    clear *= 1 - hit;
-    if (!o.closest || hit > o.closest.chance) o.closest = { what: name, gap: at.gap, chance: hit };
-    if (clear < 0.01) break;
+    };
+    const push = o.errors.map(pushOf), sig = Math.max(Math.hypot(...push), 1e-5), z = at.gap / sig;
+    let gaps = null, gap = at.gap, chance;
+    if (c.anyWay) {
+      // Driving can't carry the ball farther than this by then. Beyond it, nothing gets near.
+      const reach = (c.speed + Math.abs(c.om) * Math.hypot(c.fwd, c.lat)) * (at.at + 1) * STEP + 4 * sig;
+      gaps = o.drift.map(t => t ? at.gap > reach ? at.gap : closestPass(c, solid, t.path, t.n)?.gap ?? 1 : -1);
+      chance = gaps.reduce((a, g) => a + tail(g / sig), 0) / gaps.length;
+    } else {
+      if (z > 0.1 && z < 4) gap = sig * trueDistance(c, S, o, z, push, sig, t => closestPass(c, solid, c.spare, t.n)?.gap ?? null, c.spare);
+      chance = tail(gap / sig);
+    }
+    if (z < 9) o.nearby.push({ d: gap, m: push, sig, gaps, chance, faster: shiftAlong(ALONG, 1), moves: o.moves.map(pushOf) });
+    if (!o.closest || chance > o.closest.chance) o.closest = { what: name, gap: at.gap, chance };
   }
-  return 1 - clear;
+  o.risks = o.nearby.filter(r => r.chance > 1e-4);
+  if (!o.risks.length) return;
+  const clear = together(o.risks);
+  o.hit = 1 - (c.anyWay ? o.drift.reduce((a, _, t) => a + clear(o.risks.map(r => r.gaps[t])), 0) / o.drift.length : clear(o.risks.map(r => r.d)));
+}
+
+/* Chance for each landing to miss everything on the way and go through the opening. One error often
+   causes both kinds of miss, or clips two things at once, so they can't just be multiplied. */
+export function clearAndIn(c, S, o) {
+  const through = throughOpening(c, S, o);
+  o.through = through.reduce((a, p) => a + p, 0) / through.length;
+  if (!o.risks.length) return through;
+  const E = c.edges, dv = c.ballSpeeds(o.v / c.vPerRpm).map(share => (share - 1) * o.v), ways = o.lands.length / dv.length;
+  const edges = E.map((_, k) => ({ d: 0, m: o.errors.map(e => e.m[k]), sig: o.edgeSpread[k] }));
+  E.forEach((q, k) => { edges[k].d = q[0] * o.s + q[1] * o.w - q[2] - o.ins[k] - o.off[k]; });
+  const both = together([...o.risks, ...edges]), open = together([...edges, ...o.risks], 5);
+  return through.map((p, i) => {
+    if (p < 1e-4) return p;
+    const t = c.anyWay ? o.drift[i % ways] : null, l = o.lands[i], faster = dv[Math.floor(i / ways)];
+    const past = o.risks.map(r => (t ? r.gaps[i % ways] : r.d) + r.faster * faster);
+    const room = o.edges.map((T, k) => t ? t.margin[k] + T[0] * o.J[ALONG][0] * faster + T[1] * o.J[ALONG][1] * faster : edges[k].d + T[0] * l.ds + T[1] * l.dw);
+    // Both by the same sum, so its small errors cancel. The exact sum for the opening does the rest.
+    const alone = open(room);
+    return alone > 1e-4 ? p * Math.min(1, both([...past, ...room]) / alone) : 0;
+  });
+}
+
+/* Where in the opening to aim instead, given what the ball could clip on the way there. Everything is
+   treated as moving in a straight line with the aim, which only holds nearby: up to `far` meters off. */
+export function betterAim(c, o, sideways, far) {
+  const [A, B] = o.moves, det = A.g[0] * B.g[1] - A.g[1] * B.g[0];
+  if (!sideways && Math.abs(det) < 1e-9 || sideways && Math.abs(B.g[0]) < 1e-9) return null;
+  const all = [...o.nearby.map(r => ({ d: r.d, m: r.m, sig: r.sig, go: r.moves, faster: r.faster })),
+    ...c.edges.map((E, k) => ({ d: E[0] * o.s + E[1] * o.w - E[2] - o.ins[k] - (o.off ? o.off[k] : 0), m: o.errors.map(e => e.m[k]), sig: o.edgeSpread[k], go: [A.m[k], B.m[k]], faster: E[0] * o.J[ALONG][0] + E[1] * o.J[ALONG][1] }))];
+  const chance = together(all, all.length, coarse), d = new Float64Array(all.length), balls = c.ballSpeeds(o.v / c.vPerRpm).map(share => (share - 1) * o.v);
+  const at = (ds, dw) => {
+    const a = sideways ? 0 : (ds * B.g[1] - dw * B.g[0]) / det, b = sideways ? ds / B.g[0] : (A.g[0] * dw - A.g[1] * ds) / det;
+    let sum = 0;
+    for (const dv of balls) { all.forEach((q, i) => { d[i] = q.d + a * q.go[0] + b * q.go[1] + dv * q.faster; }); sum += chance(d); }
+    return sum / balls.length;
+  };
+  let best = [at(0, 0), 0, 0], step = 0.03;
+  const look = (ds, dw) => { if (Math.abs(ds) > far || Math.abs(dw) > far) return false; const p = at(ds, dw); if (p > best[0] + 1e-6) { best = [p, ds, dw]; return true; } };
+  for (const s of [-1, -0.5, 0, 0.5, 1]) for (const w of sideways ? [0] : [-0.6, 0, 0.6]) look(s * far, w * far);
+  while (step > 0.004) {
+    const [, ds, dw] = best;
+    if (![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => (!b || !sideways) && look(ds + a * step, dw + b * step))) step /= 2;
+  }
+  return { gain: best[0] - at(0, 0), aim: [o.s + best[1], o.w + best[2]] };
+}
+
+/* Chance that several margins all stay above zero, when the same errors move them all. margins:
+   [{ d: margin, m: how far one spread of each error moves it, sig }]. Returns a function of the margins.
+   One direction is summed exactly and the rest over a fixed set of points, so it changes smoothly. */
+const DEEP = 7;
+const spreadPoints = count => {
+  const value = p => { let lo = -6, hi = 6; for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (tail(m) > p) lo = m; else hi = m; } return (lo + hi) / 2; };
+  let root = 1.1;
+  for (let i = 0; i < 60; i++) root = (1 + root) ** (1 / (DEEP + 1));
+  return Array.from({ length: count }, (_, i) => Array.from({ length: DEEP }, (_, k) => value((0.5 + (i + 1) / root ** (k + 1)) % 1)));
+};
+const fine = spreadPoints(40), coarse = spreadPoints(10);
+export function together(margins, count = margins.length, points = fine) {
+  // Turn the errors so the tightest margin lies along the first direction, the next in the first two, and so on.
+  const n = margins[0].m.length, axes = [], order = margins.map((_, i) => i).sort((a, b) => margins[a].d / margins[a].sig - margins[b].d / margins[b].sig);
+  const first = new Float64Array(count), off = new Float64Array(count * points.length);
+  for (const i of order) {
+    const rest = Float64Array.from(margins[i].m), part = [];
+    for (const u of axes) { let p = 0; for (let k = 0; k < n; k++) p += rest[k] * u[k]; for (let k = 0; k < n; k++) rest[k] -= p * u[k]; part.push(p); }
+    let len = 0;
+    for (let k = 0; k < n; k++) len += rest[k] * rest[k];
+    len = Math.sqrt(len);
+    if (len > 1e-3 * margins[i].sig && axes.length <= DEEP) { for (let k = 0; k < n; k++) rest[k] /= len; axes.push(rest); part.push(len); }
+    if (i >= count) continue;
+    first[i] = Math.abs(part[0] || 0) < 1e-9 ? 0 : part[0];
+    points.forEach((y, p) => { let v = 0; for (let k = 1; k < part.length; k++) v += part[k] * y[k - 1]; off[p * count + i] = v; });
+  }
+  return d => {
+    let total = 0;
+    for (let p = 0; p < off.length; p += count) {
+      let lo = -9, hi = 9, lo2 = -9, hi2 = 9;         // each point and the one opposite
+      for (let i = 0; i < count; i++) {
+        const a = first[i], x = d[i], y = off[p + i];
+        if (a === 0) { if (x + y < 0) hi = -9; if (x - y < 0) hi2 = -9; continue; }
+        const t = -(x + y) / a, u = (y - x) / a;
+        if (a > 0) { if (t > lo) lo = t; if (u > lo2) lo2 = u; } else { if (t < hi) hi = t; if (u < hi2) hi2 = u; }
+      }
+      if (hi > lo) total += tail(lo) - tail(hi);
+      if (hi2 > lo2) total += tail(lo2) - tail(hi2);
+    }
+    return total * count / (2 * off.length);
+  };
 }

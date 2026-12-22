@@ -3,7 +3,7 @@ import { IN, DEG, GRAV, FIELD, KEEP_OUTS, MAX_BALLS } from "./season.js";
 import { shooter, topSpeed } from "./shooter.js";
 import { launch, fly, STEP, MAX_POINTS } from "./flight.js";
 import { buildHives, capture } from "./hive.js";
-import { planeCoords, insetsFor, spread, landings, roughMiss, throughOpening, hitChance } from "./chance.js";
+import { planeCoords, insetsFor, spread, landings, roughMiss, clearAndIn, hitChance, betterAim } from "./chance.js";
 
 export { topSpeed };
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -51,7 +51,7 @@ export function buildCtx(P) {
   buildHives(c, P);
   c.solids = [
     ["own", c.cells.find(q => q.target)], ["ownLow", c.cells.find(q => q.own && !q.raised)],
-    ["otherUp", c.cells.find(q => !q.own && q.raised)], ["otherLow", c.cells.find(q => !q.own && !q.raised)], ["frame", c.bars],
+    ["otherUp", c.cells.find(q => !q.own && q.raised)], ["otherLow", c.cells.find(q => !q.own && !q.raised)], ["frame", c.tubes],
   ];
   c.path0 = new Float64Array(3 * MAX_POINTS);
   c.paths = Array.from({ length: 6 }, () => new Float64Array(3 * MAX_POINTS));
@@ -236,11 +236,12 @@ function slideAim(c, o, freeAim) {
 
 /* Adds what the rough number leaves out: the way there, bouncing back out, and the exact sum. */
 function finish(c, S, o) {
-  o.hit = hitChance(c, S, o);
-  o.balls = o.hit > 0.99 ? o.lands.map(() => 1) : throughOpening(c, S, o);
-  o.kept = o.hit > 0.98 || Math.max(...o.balls) < 0.01 ? 1 : staysIn(c, o);
-  const stays = (1 - o.hit) * o.kept, per = o.lands.length / c.balls;
-  o.each = Array.from({ length: c.balls }, (_, k) => stays * o.balls.slice(k * per, (k + 1) * per).reduce((x, y) => x + y, 0) / per);
+  hitChance(c, S, o);
+  o.through = 1;
+  o.balls = o.hit > 0.99 ? o.lands.map(() => 1 - o.hit) : clearAndIn(c, S, o);
+  o.kept = Math.max(...o.balls) < 0.01 ? 1 : staysIn(c, o);
+  const per = o.lands.length / c.balls;
+  o.each = Array.from({ length: c.balls }, (_, k) => o.kept * o.balls.slice(k * per, (k + 1) * per).reduce((x, y) => x + y, 0) / per);
   o.chance = o.each.reduce((x, y) => x + y, 0) / c.balls;
   o.missAll = 1 - o.chance;
   return o;
@@ -320,8 +321,10 @@ export function evalCell(c, cx, cy, anywhere = false) {
   // Best first, checking each on the way there and inside the CELL, until no other could beat it.
   let best = null;
   c.dt = STEP;
+  if (c.anyWay) shots.length = Math.min(shots.length, 3);      // every direction gets flown, so only the best few
   for (const o of shots) {
-    if (best && o.miss >= best.missAll) break;
+    // Another angle can only win back what the best one loses on the way there or by bouncing out.
+    if (best && (o.miss >= best.missAll || o.miss - best.first > best.through - best.chance - 0.005)) break;
     // Fly it again in full detail, at the point it would like best.
     const aimed = aim => {
       const T = spotIn(c, ...aim);
@@ -334,19 +337,24 @@ export function evalCell(c, cx, cy, anywhere = false) {
     let q = aimed(o.aim) || aimed([0, (c.kr * c.Hp) / (1 + c.kr)]);
     if (!q) continue;
     settle(q);
-    // Where the straight-line spread was off, aim once more with what the real flights showed.
-    if (q.chance > 0.02 && q.chance < 0.999 && q.hit < 0.5) {
-      slideAim(c, q, freeAim);
-      const again = Math.hypot(q.aim[0] - q.s, q.aim[1] - q.w) > 0.004 && aimed(q.aim);
+    // Where the straight-line spread was off, aim once more with what the real flights showed. Where good
+    // shots clip something on the way, weigh every way to miss and aim where the fewest happen.
+    const rough = c.anyWay || q.chance > q.through * q.kept - 0.01;
+    if (rough) {
+      const again = q.chance > 0.02 && q.chance < 0.999 && (slideAim(c, q, freeAim), Math.hypot(q.aim[0] - q.s, q.aim[1] - q.w) > 0.004) && aimed(q.aim);
       if (again && settle(again).missAll < q.missAll) q = again;
+    } else for (let k = 0, far = 0.12; k < 4; k++) {
+      const to = betterAim(c, q, freeAim === "sideways", far), again = to && to.gain > (q.chance < 0.15 ? 0.03 : 0.01) && aimed(to.aim);
+      if (!again) break;
+      if (settle(again).missAll < q.missAll) q = again; else far /= 2;
     }
+    q.first = o.miss;
     if (!best || q.missAll < best.missAll) best = q;
   }
   if (!best) { res.why = WHY[why] || "slow"; return res; }
   res.best = best; res.chance = best.chance;
   if (best.chance < 0.2) {
-    const through = best.balls.reduce((a, b) => a + b, 0) / best.balls.length;
-    res.why = best.dn > -0.35 && through < 0.2 && best.hit < 0.5 ? "edge" : best.hit > 0.5 && best.hit >= 1 - through ? "blocked" : best.kept < 0.5 ? "bounce" : c.rpmFixed || c.hoodFixed ? "fixed" : "spread";
+    res.why = best.dn > -0.35 && best.through < 0.2 && best.hit < 0.5 ? "edge" : best.hit > 0.5 && best.hit >= 1 - best.through ? "blocked" : best.kept < 0.5 ? "bounce" : c.rpmFixed || c.hoodFixed ? "fixed" : "spread";
   }
   return res;
 }

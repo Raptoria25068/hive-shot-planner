@@ -36,7 +36,7 @@ export function hives({ hive, raised, otherRaised }, M = MANUAL) {
       const corners = [[-w, 0], [w, 0], [w, M.shoulder], [0, M.peak], [-w, M.shoulder]].map(([x, h]) => at(outer, x, h));
       out.push({
         corners, rim: [corners[0], corners[1], corners[0], corners[3], corners[3]],   // a point on each rim edge, in face order
-        hive: name, target: mine && s === 1, raised: s === 1, up, out: add([0, 0, 0], along, s),
+        hive: name, target: mine && s === 1, raised: s === 1, up, along, out: add([0, 0, 0], along, s),
         faces: [
           { n: add([0, 0, 0], up, -1), p: at(inner, 0, 0), name: "floor" },
           { n: [1, 0, 0], p: at(inner, w, 0), name: "right" },
@@ -52,13 +52,20 @@ export function hives({ hive, raised, otherRaised }, M = MANUAL) {
   return out;
 }
 
-/* The arms and the frame as [from, to, radius]. Tube size and crossbar height are read off the figures. */
+/* The arms, the tubes under the CELLS and the frame as [from, to, radius]. Tube sizes and the crossbar's
+   height are read off the figures. */
 export function frame({ hive, raised, otherRaised }, M = MANUAL) {
   const mid = M.field / 2, out = [], P = (x, y, z) => [x * IN, y * IN, z * IN], tube = 0.75 * IN;
   for (const [name, k] of [["red", -1], ["blue", 1]]) {
     const far = raised === "far" ? 1 : -1, up = name === hive || otherRaised === "same" ? far : -far;
     const x = mid + k * M.centerToCenter / 2, y = up * M.gap / 2 * Math.cos(M.tiltDeg * D2R), z = M.gap / 2 * Math.sin(M.tiltDeg * D2R);
     out.push([P(x, mid - y, M.pivotZ - z), P(x, mid + y, M.pivotZ + z), tube]);
+    // Each CELL's hub reaches 1.6 in below its floor (Figure 9-11), so its lowest point is 30.6 in up (Figure 9-10).
+    const t = M.tiltDeg * D2R, below = 0.8 - (M.openingBottomZ - M.pivotZ - M.hiveLength / 2 * Math.sin(t)) / Math.cos(t);
+    for (const s of [-1, 1]) {
+      const at = a => P(x, mid + up * (s * a * Math.cos(t) + below * Math.sin(t)), M.pivotZ + s * a * Math.sin(t) - below * Math.cos(t));
+      out.push([at(M.gap / 2), at(M.hiveLength / 2), 0.8 * IN]);
+    }
     for (const s of [-1, 1]) out.push([P(mid + k * M.frameWidth / 2, mid + s * M.frameDepth / 2, 0), P(x, mid, M.pivotZ), tube]);
   }
   out.push([P(mid - M.centerToCenter / 2, mid, 40), P(mid + M.centerToCenter / 2, mid, 40), tube]);
@@ -68,8 +75,8 @@ export function frame({ hive, raised, otherRaised }, M = MANUAL) {
 const depth = (cell, q) => Math.max(...cell.faces.map(f => dot(add(q, f.p, -1), f.n)));   // < 0 inside
 
 /* True distance from a point outside to a CELL, by Dykstra's projections: the plane distance above
-   cuts corners short. */
-function distance(cell, q) {
+   cuts corners short. The rim stands out sideways only: 42.91 in is the whole HIVE, end to end. */
+function distance(cell, q, rim) {
   let x = q;
   const fix = cell.faces.map(() => [0, 0, 0]);
   for (let round = 0; round < 60; round++) {
@@ -80,9 +87,26 @@ function distance(cell, q) {
     });
     if (len(add(x, was, -1)) < 1e-6) break;
   }
-  return len(add(q, x, -1));
+  const off = add(q, x, -1), end = dot(off, cell.along), side = len(add(off, cell.along, -end));
+  return Math.hypot(end, Math.max(0, side - rim));
 }
-const touches = (cell, q, reach) => { const d = depth(cell, q); return d < reach && (d < 0 || distance(cell, q) < reach); };
+/* Whether a ball in front of the target's opening touches its rim. The hole itself is free. */
+function onRim(cell, q, r, rim) {
+  const mouth = cell.faces.find(f => f.name === "mouth"), out = dot(add(q, mouth.p, -1), mouth.n), flat = add(q, mouth.n, -out);
+  if (cell.faces.slice(0, 5).some(f => dot(add(flat, f.p, -1), f.n) > 0)) return touches(cell, q, r, rim);
+  return cell.corners.some((a, i) => {
+    const d = add(cell.corners[(i + 1) % 5], a, -1), u = Math.min(1, Math.max(0, dot(add(q, a, -1), d) / dot(d, d)));
+    return len(add(q, add(a, d, u), -1)) < r;
+  });
+}
+const touches = (cell, q, r, rim) => { const d = depth(cell, q); return d < r + rim && (d < 0 || distance(cell, q, rim) < r); };
+
+/* Whether a ball touches a round tube with flat ends. */
+function onBar([a, z, rad], q, r) {
+  const axis = add(z, a, -1), L = len(axis), n = axis.map(v => v / L), u = dot(add(q, a, -1), n);
+  const side = len(add(add(q, a, -1), n, -u));
+  return Math.hypot(Math.max(0, -u, u - L), Math.max(0, side - rad)) < r;
+}
 
 /* Acceleration of a spinning ball. Lift coefficient 1 / (2 + v / (r w)), side on to the spin. */
 function accel(b, v, spin) {
@@ -127,14 +151,10 @@ export function shoot(b, cells, bars, p, v, spin, { h = 0.001, e = 0.5, along = 
   for (let t = 0; t < 4; t += h) {
     const [p2, v2] = step(b, p, v, spin, h);
     for (const c of cells) {
-      if (c.target && side(p2) > -1e-9) continue;       // still outside the opening: the open face is no wall
-      if (c.target && side(p) > 0) break;               // crossing the opening now: judged below
-      if (touches(c, p2, b.r + rim)) return { end: "hit", what: c.target ? "own cell" : c.hive + " cell", p: p2, t };
+      if (c.target && side(p2) <= side(p) && side(p) > 0) continue;   // coming in at the opening: judged below
+      if (c.target && side(p2) > 0 ? onRim(c, p2, b.r, rim) : touches(c, p2, b.r, rim)) return { end: "hit", what: c.target ? "own cell" : c.hive + " cell", p: p2, t };
     }
-    for (const [a, z, rad] of bars) {
-      const d = add(z, a, -1), u = Math.min(1, Math.max(0, dot(add(p2, a, -1), d) / dot(d, d)));
-      if (len(add(p2, add(a, d, u), -1)) < b.r + rad) return { end: "hit", what: "frame", p: p2, t };
-    }
+    if (bars.some(bar => onBar(bar, p2, b.r))) return { end: "hit", what: "frame", p: p2, t };
     if (side(p) > 0 && side(p2) <= 0) {
       const f = side(p) / (side(p) - side(p2)), q = add(p, add(p2, p, -1), f), vq = add(v, add(v2, v, -1), f);
       // The whole ball has to pass the rim: its path must stay a radius clear of every edge line.

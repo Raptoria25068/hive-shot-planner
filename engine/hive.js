@@ -23,10 +23,12 @@ export function buildHives(c, P) {
   c.cells = []; c.bars = [];
   for (const [hive, x] of [["red", mid - half], ["blue", mid + half]]) {
     const own = hive === P.hive, sig = own ? mine : other;
-    const w = [0, -sig * st, ct], up = [0, sig * ct, st], down = [0, -sig * ct, -st];
+    const w = [0, -sig * st, ct], up = [0, sig * ct, st], down = [0, -sig * ct, -st], hub = g.hubR * IN;
     for (const [u, raised] of [[up, true], [down, false]]) {
       const cell = { hive, raised, target: own && raised, own, px: x, py: mid, pz, u, w, a1, a2, drop };
       c.cells.push(cell);
+      const under = a => [x, mid + a * u[1] - (drop + hub) * w[1], pz + a * u[2] - (drop + hub) * w[2]];
+      c.bars.push([...under(a1), ...under(a2), hub]);
       if (cell.target) {
         c.tq = cell; c.sig = sig; c.sH = [1, 0, 0]; c.wH = w; c.nH = up;
         c.M0 = [x + a2 * up[0] - drop * w[0], mid + a2 * up[1] - drop * w[1], pz + a2 * up[2] - drop * w[2]];
@@ -38,7 +40,7 @@ export function buildHives(c, P) {
     for (const s of [-1, 1]) c.bars.push([foot, mid + s * fd, 0, x, mid, pz, tube]);
   }
   c.bars.push([mid - half, mid, g.crossbarZ * IN + lift, mid + half, mid, g.crossbarZ * IN + lift, tube]);
-  c.geom = { a1, a2, drop, pz, half };
+  c.tubes = c.bars.map(([x, y, z, x2, y2, z2, r]) => { const len = Math.hypot(x2 - x, y2 - y, z2 - z); return { x, y, z, ux: (x2 - x) / len, uy: (y2 - y) / len, uz: (z2 - z) / len, len, r }; });
 }
 
 /* Direction from the nearest surface to the point last measured. */
@@ -66,7 +68,10 @@ function cellDistance(c, q, x, y, z) {
   d2 -= c.rim;
   let ns = bs, nh = bh, na = 0, dist = d2;
   if (along !== 0) {
-    const m = Math.max(d2, 0), D = Math.hypot(m, along);
+    // In front of the target's opening only the rim is solid, not the hole.
+    const hole = q.target && inside && along > 0, m = hole ? best : Math.max(d2, 0);
+    if (hole) { bs = -bs; bh = -bh; }
+    const D = Math.sqrt(m * m + along * along);
     na = along / D; ns = bs * m / D; nh = bh * m / D; dist = D;
   } else if (inside) {
     const back = q.a1 - a, front = a - q.a2, end = Math.max(back, front);
@@ -75,36 +80,36 @@ function cellDistance(c, q, x, y, z) {
   near.x = ns; near.y = na * q.u[1] + nh * q.w[1]; near.z = na * q.u[2] + nh * q.w[2];
   return dist;
 }
-function barDistance(b, x, y, z) {
-  const dx = b[3] - b[0], dy = b[4] - b[1], dz = b[5] - b[2];
-  let u = ((x - b[0]) * dx + (y - b[1]) * dy + (z - b[2]) * dz) / (dx * dx + dy * dy + dz * dz); u = u < 0 ? 0 : u > 1 ? 1 : u;
-  const ex = x - b[0] - u * dx, ey = y - b[1] - u * dy, ez = z - b[2] - u * dz, d = Math.sqrt(ex * ex + ey * ey + ez * ez);
-  near.x = ex / (d || 1); near.y = ey / (d || 1); near.z = ez / (d || 1);
-  return d - b[6];
+/* The same for the closest of several round tubes with flat ends. */
+function tubeDistance(tubes, x, y, z) {
+  let best = Infinity, of = null, way = 0;
+  for (const b of tubes) {
+    const px = x - b.x, py = y - b.y, pz = z - b.z, a = px * b.ux + py * b.uy + pz * b.uz;
+    const side = Math.sqrt(Math.max(px * px + py * py + pz * pz - a * a, 0)) - b.r, past = a > b.len ? a - b.len : a < 0 ? a : 0;
+    const D = past ? Math.sqrt((side > 0 ? side * side : 0) + past * past) : side;
+    if (D < best) { best = D; of = b; way = a; }
+  }
+  const px = x - of.x - way * of.ux, py = y - of.y - way * of.uy, pz = z - of.z - way * of.uz, d = Math.sqrt(px * px + py * py + pz * pz) || 1e-9;
+  const past = way > of.len ? way - of.len : way < 0 ? way : 0, k = (past ? Math.max(d - of.r, 0) / best : 1) / d, e = past / (best || 1);
+  near.x = px * k + of.ux * e; near.y = py * k + of.uy * e; near.z = pz * k + of.uz * e;
+  return best;
 }
 
 /* The ball's closest pass to one solid along a recorded path of n steps, less its radius: below zero is
-   a hit. Steps too far away to matter are skipped. The target's own opening doesn't count: a ball in
-   front of it is judged by the rim instead. Returns { gap, at (step), f, nx, ny, nz } or null. */
+   a hit. Steps too far away to matter are skipped. A ball coming in at the target's opening doesn't
+   count here, since the rim is judged on its own. One on its way up past the front does. Returns { gap, at (step), f, nx, ny, nz } or null. */
 export function closestPass(c, solid, path, n) {
-  const cell = solid.u ? solid : null, bars = cell ? null : solid;
-  const measure = (x, y, z) => {
-    if (cell) return cellDistance(c, cell, x, y, z);
-    let best = Infinity, bx = 0, by = 0, bz = 0;
-    for (let i = 0; i < bars.length; i++) { const d = barDistance(bars[i], x, y, z); if (d < best) { best = d; bx = near.x; by = near.y; bz = near.z; } }
-    near.x = bx; near.y = by; near.z = bz;
-    return best;
-  };
+  const cell = solid.u ? solid : null, measure = (x, y, z) => cell ? cellDistance(c, cell, x, y, z) : tubeDistance(solid, x, y, z);
   let best = null, gap = Infinity, free = 0;
   for (let i = 0; i < n; i++) {
     const j = 3 * i, x = path[j], y = path[j + 1], z = path[j + 2], dx = path[j + 3] - x, dy = path[j + 4] - y, dz = path[j + 5] - z;
     const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
     if (free > len) { free -= len; continue; }
-    const parts = Math.max(1, Math.ceil(len / (c.r / 3)));
+    const parts = Math.max(1, Math.ceil(len / (c.r / 3))), coming = cell && cell.target && dy * cell.u[1] + dz * cell.u[2] <= 0;
     for (let k = i === 0 ? 0 : 1; k <= parts; k++) {
       const f = k / parts, qx = x + f * dx, qy = y + f * dy, qz = z + f * dz;
       const d = measure(qx, qy, qz) - c.r;
-      const front = cell && cell.target && (qy - cell.py) * cell.u[1] + (qz - cell.pz) * cell.u[2] >= cell.a2 - 1e-9;
+      const front = coming && (qy - cell.py) * cell.u[1] + (qz - cell.pz) * cell.u[2] >= cell.a2 - 1e-9;
       if (!front && d < gap) { gap = d; best = { gap, at: i, f, nx: near.x, ny: near.y, nz: near.z }; }
       if (d - Math.min(gap, d) > len) { free = d - gap - (1 - f) * len; break; }
     }

@@ -14,6 +14,7 @@ export const HIVE = {
   frameW: 49.46, frameD: 38.95,                  // Figure 9-8
   // The manual gives no number for these; read off its scale drawings (Figures 9-10 and 9-11).
   rim: 0.5, crossbarZ: 40, tubeR: 0.75,
+  hubR: 0.8,              // the tube and hub under each CELL, from its floor down to twice this
 };
 
 /* AndyMark am-5852 and am-5851: 0.091 lb and 0.055 lb. */

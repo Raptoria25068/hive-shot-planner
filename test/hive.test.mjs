@@ -23,10 +23,9 @@ test("every corner of all four CELLS matches a model built straight from the fig
   }
 });
 
-test("the lowest edge of a lowered CELL is about 31 in up, rim included (30.6 in to the bottom of the HIVE, Figure 9-8)", () => {
-  const low = engine.geometry(engine.buildCtx(settings())).cells.find(q => q.own && !q.raised);
-  const z = Math.min(...low.outer.map(p => p[2])) - engine.HIVE.rim / Math.cos(30 * DEG);
-  near(z, 31, 0.6, "lowest edge");
+test("the bottom of the HIVE, the hub under a lowered CELL, is 30.6 in up (Figure 9-10)", () => {
+  const { bars } = engine.geometry(engine.buildCtx(settings())), low = Math.min(...bars.filter(b => Math.abs(b[6] - engine.HIVE.hubR) < 1e-9).flatMap(b => [b[2], b[5]]));
+  near(low - engine.HIVE.hubR * Math.cos(30 * DEG), 30.6, 0.1, "bottom");
 });
 
 test("the frame stands on its corners and carries both pivots (Figure 9-8)", () => {
