@@ -40,8 +40,8 @@ export function draw() {
   rows = xs.map(v => [v]); hovered = null;
   const done = () => rows.filter(r => r.length > 1);
   const mark = ({ g, X, ink }) => { g.strokeStyle = ink; g.lineWidth = 1.5; g.beginPath(); g.moveTo(X(now()), 8); g.lineTo(X(now()), g.h - 24); g.stroke(); };
-  const nearest = v => done().reduce((a, b) => (Math.abs(b[0] - v) < Math.abs(a[0] - v) ? b : a), done()[0]);
-  const over = v => { hovered = v === null ? null : nearest(v)?.[0] ?? null; tell(); }, pick = v => { const r = nearest(v); if (r) set(f.k, r[0]); };
+  const nearest = v => xs.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
+  const over = v => { hovered = v === null ? null : nearest(v); tell(); }, pick = v => set(f.k, nearest(v));
   main = chart({ label: `Share of the field you can score from, by ${nameOf(f)}`, x, y: [0, 1], say: v => text(v), sayY: v => `${Math.round(100 * v)}%`, pick, over, draw: p => { bands(p, done()); mark(p); } });
   small = chart({ label: `Chance from the robot's spot, by ${nameOf(f)}`, x, y: [0, 1], say: v => text(v), sayY: v => `${Math.round(100 * v)}%`, low: true, pick, over, draw: p => {
     const { g, X, Y } = p; g.strokeStyle = "#3b82f6"; g.lineWidth = 2; g.beginPath(); done().forEach(r => g.lineTo(X(r[0]), Y(Math.max(r[4], 0)))); g.stroke();
