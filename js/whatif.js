@@ -55,6 +55,9 @@ export function draw() {
   let [lo, hi] = SPAN[f.k] || [f.lo, f.hi];
   // A flywheel speed stops where the motor does.
   if (isSpeed()) { hi = Math.min(hi, Math.ceil(MOST_RPM(state.vals) / 100) * 100); lo = Math.min(lo, hi / 3); }
+  // The hood's lowest angle stays under its highest.
+  if (f.k === "hoodLo") hi = Math.min(hi, state.vals.hoodHi);
+  if (f.k === "hoodHi") lo = Math.max(lo, state.vals.hoodLo);
   span = [Math.min(lo, now()), Math.max(hi, now())];
   nowText = null;
   const list = h("div", { class: "list" }, h("div", { class: "part-head" }, h("h2", {}, "What if")), h("div", { style: "padding:0 4px 20px" }, all.map(([title, fields]) => [h("div", { class: "label" }, title), fields.map(q => {
