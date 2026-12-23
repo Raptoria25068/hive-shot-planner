@@ -82,6 +82,8 @@ for (const g of GROUPS) for (const f of g.fields) FIELDS[f.k] = f;
 export const defaults = () => Object.fromEntries(Object.values(FIELDS).map(f => [f.k, f.def]));
 const motorOf = v => ({ motor: v.motor, gear: v.gear });
 const ballOf = v => BALLS[v.ball] || BALLS.pollen;
+/* The fastest the flywheel can go with this motor and gearing. */
+export const MOST_RPM = v => topSpeed(motorOf(v));
 /* The value in use, with blanks filled in. */
 export const valueOf = (f, v) => v[f.k] ?? (f.auto ? f.auto(v) : f.def);
 

@@ -16,7 +16,7 @@ function hire() {
   };
   return { ask: m => new Promise((ok, bad) => { const id = ++ids; waiting.set(id, [ok, bad]); w.postMessage({ ...m, id }); }) };
 }
-const CORES = navigator.hardwareConcurrency || 4;
+export const CORES = navigator.hardwareConcurrency || 4;
 const crew = Array.from({ length: Math.max(1, Math.min(8, CORES - 1)) }, hire), scout = hire();
 
 /* ---------- maps ---------- */
@@ -93,11 +93,11 @@ export const askScout = m => scout.ask(m);
 
 /* ---------- one setting at many values ---------- */
 let trial = 0;
-/* jobs: engine settings to try. each(i, answer) runs as answers come in. */
-export function tryValues(jobs, spot, each) {
-  const my = ++trial;
-  later = [];
-  jobs.forEach((P, i) => later.push({ m: { type: "tryValue", P, x: spot.x, y: spot.y, step: 14 }, done: out => { if (my === trial) each(i, out); } }));
+/* jobs: engine settings to try. each(i, answer) runs as answers come in. next puts them ahead of what's waiting, and keeps it. */
+export function tryValues(jobs, spot, each, next = false) {
+  if (!next) { trial++; later = []; }
+  const my = trial, asks = jobs.map((P, i) => ({ m: { type: "tryValue", P, x: spot.x, y: spot.y, step: 9 }, done: out => { if (my === trial) each(i, out); } }));
+  later = next ? [...asks, ...later] : asks;
   pump();
 }
 export const dropTrials = () => { trial++; later = []; };
