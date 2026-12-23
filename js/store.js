@@ -55,24 +55,26 @@ const listeners = [];
 export const onChange = fn => listeners.push(fn);
 const copy = () => JSON.stringify(state);
 const past = [], future = [];
-let lastTag = null, lastAt = 0;
+let lastTag = null, lastAt = 0, held = false;
 let saving = 0;
 const keep = () => { saving = 0; save(KEY, state); };
 const tell = what => { saving ||= setTimeout(keep, 250); for (const fn of listeners) fn(what); };
 
 if (typeof addEventListener === "function") addEventListener("pagehide", () => saving && keep());
 
-/* Every change goes through here. Changes with the same tag made in one go undo together. */
+/* Every change goes through here. Changes with the same tag made in one go undo together. So does
+   everything between startRun and endRun, however long a drag pauses. */
 export function change(fn, tag = null) {
   const before = copy(), was = { vals: JSON.stringify(state.vals), spot: JSON.stringify(state.spot) };
   fn(state); settle(state);
   if (copy() === before) return;
   const now = Date.now();
-  if (!tag || tag !== lastTag || now - lastAt > 900) { past.push(before); if (past.length > 200) past.shift(); }
+  if (!tag || tag !== lastTag || (!held && now - lastAt > 900)) { past.push(before); if (past.length > 200) past.shift(); }
   lastTag = tag; lastAt = now; future.length = 0;
   tell({ vals: JSON.stringify(state.vals) !== was.vals, spot: JSON.stringify(state.spot) !== was.spot });
 }
-export const endRun = () => { lastTag = null; };
+export const startRun = () => { lastTag = null; held = true; };
+export const endRun = () => { lastTag = null; held = false; };
 export const canUndo = () => past.length > 0, canRedo = () => future.length > 0;
 function step(from, to) {
   if (!from.length) return;

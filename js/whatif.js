@@ -56,8 +56,9 @@ export function draw() {
 }
 function run(xs) {
   key = JSON.stringify([state.vals, state.spot]);
-  const jobs = [], back = [];
-  xs.forEach((v, i) => { const sets = Object.values(engineSettings(settingOf(v))); sets.forEach(P => { jobs.push(P); back.push([i, sets.length]); }); });
+  const jobs = [], back = [], now = valueOf(f, state.vals), far = i => Math.abs(xs[i] - now);
+  // Your own setting first, then outward.
+  [...xs.keys()].sort((a, b) => far(a) - far(b)).forEach(i => { const v = xs[i], sets = Object.values(engineSettings(settingOf(v))); sets.forEach(P => { jobs.push(P); back.push([i, sets.length]); }); });
   const parts = xs.map(() => []);
   tryValues(jobs, state.spot, (j, out) => {
     const [i, need] = back[j];

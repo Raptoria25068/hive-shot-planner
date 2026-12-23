@@ -1,6 +1,6 @@
 /* The page's controls: buttons, menus, number boxes, choices and help. */
 import { BASICS, FIELDS, GROUPS, nudge, read, show, unitOf } from "./settings.js";
-import { endRun, prefs, set, state } from "./store.js";
+import { endRun, prefs, set, startRun, state } from "./store.js";
 
 /* Builds an element. on* props are listeners, null props are left out. */
 export function h(tag, props = {}, ...kids) {
@@ -141,6 +141,7 @@ export function numberBox(f, get, put, { name = f.label, wide = false } = {}) {
   };
   const say = v => { box.title = `${show(f, f.lo, prefs.cm)} to ${show(f, f.hi, prefs.cm)}${f.unit ? " " + unitOf(f, prefs.cm).replace("± ", "") : ""}`; return v; };
   input.addEventListener("input", () => {
+    if (!input.dataset.typing) startRun();
     input.dataset.typing = "1";
     const t = input.value.trim();
     if (t === "" && blankOk) { box.classList.remove("bad"); put(null); return; }
@@ -159,7 +160,7 @@ export function numberBox(f, get, put, { name = f.label, wide = false } = {}) {
   input.addEventListener("focus", () => { say(); requestAnimationFrame(() => { if (document.activeElement === input) input.select(); }); });
   input.addEventListener("keydown", e => {
     if (e.key === "Enter") { settle(); input.select(); }
-    if (e.key === "Escape" && input.dataset.typing) { delete input.dataset.typing; paint(); input.blur(); }
+    if (e.key === "Escape" && input.dataset.typing) { delete input.dataset.typing; endRun(); paint(); input.blur(); }
     if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); if (!box.dataset.off) step((e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 5 : 1)); }
   });
   let turned = 0;

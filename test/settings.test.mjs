@@ -60,6 +60,14 @@ test("one drag is one undo, and a change that changes nothing isn't one", () => 
   T.endRun(); T.set("launchH", 14);
   T.undo(); assert.equal(JSON.stringify(state), before);
 });
+test("a drag that stops for a while and goes on is still one undo", t => {
+  fresh();
+  const before = JSON.stringify(state);
+  let now = Date.now(); t.mock.method(Date, "now", () => now);
+  T.startRun();
+  for (let x = 61; x < 70; x++) { now += 2000; T.change(s => { s.spot = { x, y: 24 }; }, "spot"); }
+  T.endRun(); T.undo(); assert.equal(JSON.stringify(state), before);
+});
 test("tipping twice changes nothing, and the other HIVE stays put", () => {
   const v = S.defaults(), once = S.tipped(v), other = q => S.engineSettings(q).pollen, up = q => (q.otherRaised === "same" ? q.raised : q.raised === "far" ? "aud" : "far");
   assert.deepEqual(S.tipped(once), v); assert.notEqual(other(once).raised, other(v).raised); assert.equal(up(once), up(v));

@@ -3,7 +3,7 @@
 import { AT, ERRORS, KEEP_OUTS, LOADING, PER, WHYS } from "../engine/index.js";
 import { $, css, fit, h } from "./controls.js";
 import { BETTER, between, chanceGrid, LAYERS, LEVEL_KEYS, LEVEL_NAMES, levelColor, levelOf, NAME_COLORS, ERROR_NAMES, oneMap, rampColor, sayChance, valueGrid, WORSE } from "./layers.js";
-import { change, endRun, fits, keepOutBoxes, prefs, state } from "./store.js";
+import { change, endRun, fits, keepOutBoxes, prefs, startRun, state } from "./store.js";
 import { inches, valueOf, FIELDS } from "./settings.js";
 import { shortWhy } from "./words.js";
 
@@ -205,6 +205,7 @@ over.addEventListener("pointerdown", e => {
   if (x < -4 || x > 148 || y < -4 || y > 148) return;
   if (e.pointerType === "touch" && !onRobot(x, y)) { tap = [e.clientX, e.clientY, x, y]; return; }
   over.setPointerCapture(e.pointerId); over.focus({ focusVisible: false }); e.preventDefault();
+  startRun();
   grab = onRobot(x, y) ? [state.spot.x - x, state.spot.y - y] : [0, 0];
   over.classList.add("dragging"); $("hover").hidden = true;
   if (!onRobot(x, y)) moveRobot(tidy(x), tidy(y));

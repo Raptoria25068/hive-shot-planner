@@ -17,7 +17,7 @@ function hire() {
   return { ask: m => new Promise((ok, bad) => { const id = ++ids; waiting.set(id, [ok, bad]); w.postMessage({ ...m, id }); }) };
 }
 const CORES = navigator.hardwareConcurrency || 4;
-const crew = Array.from({ length: Math.max(1, Math.min(8, CORES - 2)) }, hire), scout = hire();
+const crew = Array.from({ length: Math.max(1, Math.min(8, CORES - 1)) }, hire), scout = hire();
 
 /* ---------- maps ---------- */
 /* Lines of spots across the field. A robot can't reach the edge, but the map goes a little past where

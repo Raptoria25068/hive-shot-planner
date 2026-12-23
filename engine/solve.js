@@ -234,12 +234,16 @@ function slideAim(c, o, freeAim) {
   o.aim = [s, w];
 }
 
-/* Adds what the rough number leaves out: the way there, bouncing back out, and the exact sum. */
-function finish(c, S, o) {
+/* Adds what the rough number leaves out: the way there, bouncing back out, and the exact sum. kept: the
+   share that stays in, when a shot much like it already showed that all do. */
+function finish(c, S, o, kept) {
   hitChance(c, S, o);
   o.through = 1;
   o.balls = o.hit > 0.99 ? o.lands.map(() => 1 - o.hit) : clearAndIn(c, S, o);
-  o.kept = Math.max(...o.balls) < 0.01 ? 1 : staysIn(c, o);
+  o.kept = kept ?? (Math.max(...o.balls) < 0.01 ? 1 : staysIn(c, o));
+  return tally(c, o);
+}
+function tally(c, o) {
   const per = o.lands.length / c.balls;
   o.each = Array.from({ length: c.balls }, (_, k) => o.kept * o.balls.slice(k * per, (k + 1) * per).reduce((x, y) => x + y, 0) / per);
   o.chance = o.each.reduce((x, y) => x + y, 0) / c.balls;
@@ -323,8 +327,7 @@ export function evalCell(c, cx, cy, anywhere = false) {
   }
   // Fly a shot in full detail at a point in the opening, and count everything that could go wrong.
   c.dt = STEP;
-  const settle = q => { q.miss = roughMiss(c, q, q.s, q.w); return finish(c, S, q); };
-  const shoot = (deg, aim, was) => {
+  const shoot = (deg, aim, was, kept) => {
     const T = spotIn(c, ...aim);
     let o;
     if (freeAim === "sideways") o = at(deg, [c.M0[0] + aim[0], mid[1], mid[2]]);
@@ -333,7 +336,8 @@ export function evalCell(c, cx, cy, anywhere = false) {
       const hoods = aimHoods(c, S, T, c.rpm[0] * c.vPerRpm).hoods.sort((a, b) => Math.abs(a - deg) - Math.abs(b - deg));
       o = hoods.length ? at(hoods[0], T) : null;
     }
-    return o && settle(o);
+    if (o) { o.miss = roughMiss(c, o, o.s, o.w); finish(c, S, o, kept); }
+    return o;
   };
   // Aim again with what the real flights showed. Where good shots clip something on the way, weigh
   // every way to miss and aim where the fewest happen.
@@ -349,7 +353,7 @@ export function evalCell(c, cx, cy, anywhere = false) {
         slideAim(c, q, freeAim);
         if (Math.hypot(q.aim[0] - q.s, q.aim[1] - q.w) > 0.004) aim = q.aim;
       }
-      const again = aim && shoot(q.deg, aim, q.ratio), won = again ? q.missAll - again.missAll : 0;
+      const again = aim && shoot(q.deg, aim, q.ratio, q.kept === 1 ? 1 : undefined), won = again ? q.missAll - again.missAll : 0;
       if (won > 0) q = again; else if (past && again) far /= 2;
       if (!past && won < worth(q, 0.01) || !again) break;
     }
@@ -382,6 +386,7 @@ export function evalCell(c, cx, cy, anywhere = false) {
     }
   }
   if (!best) { res.why = WHY[why] || "slow"; return res; }
+  if (best.kept === 1 && best.chance > 0.01) { best.kept = staysIn(c, best); tally(c, best); }
   res.best = best; res.chance = best.chance;
   if (best.chance < 0.2) {
     res.why = best.dn > -0.35 && best.through < 0.2 && best.hit < 0.5 ? "edge" : best.hit > 0.5 && best.hit >= 1 - best.through ? "blocked" : best.kept < 0.5 ? "bounce" : c.rpmFixed || c.hoodFixed ? "fixed" : "spread";

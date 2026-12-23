@@ -134,20 +134,21 @@ export function spread(c, S, o) {
   const d = o.d, N = c.nH, w = c.wH;
   const shift = (x, y, z) => { const k = (x * N[0] + y * N[1] + z * N[2]) / o.dn; return [x - d[0] * k, (y - d[1] * k) * w[1] + (z - d[2] * k) * w[2]]; };
   o.errors = errorsAt(c, S, o);
-  o.moves = movesAt(c, S, o);
   let c11 = 0, c12 = 0, c22 = 0;
   // A steeper or flatter arrival also changes how much room the rim takes, along with the landing point.
   const vary = [0, 0, 0, 0, 0], with1 = [0, 0, 0, 0, 0], with2 = [0, 0, 0, 0, 0];
-  const work = e => {
+  const work = o.work = e => {
     let gs = 0, gw = 0;
     for (const [k, a] of e.f) { gs += a * o.J[k][0]; gw += a * o.J[k][1]; }
     const px = (e.p ? e.p[0] : 0) - e.turn * (tr.y - S.cy), py = (e.p ? e.p[1] : 0) + e.turn * (tr.x - S.cx), pz = e.p ? e.p[2] : 0;
     if (px || py || pz) { const q = shift(px, py, pz); gs += q[0]; gw += q[1]; }
-    e.g = [gs, gw];
-    e.in = [0, 1, 2, 3, 4].map(k => { let di = 0; for (const [f, a] of e.f) di += a * o.dIns[f][k]; return di; });
-    e.m = e.in.map((di, k) => c.edges[k][0] * gs + c.edges[k][1] * gw - di);
+    e.g = [gs, gw]; e.in = [0, 0, 0, 0, 0]; e.m = [0, 0, 0, 0, 0];
+    for (let k = 0; k < 5; k++) {
+      let di = 0;
+      for (const [f, a] of e.f) di += a * o.dIns[f][k];
+      e.in[k] = di; e.m[k] = c.edges[k][0] * gs + c.edges[k][1] * gw - di;
+    }
   };
-  o.moves.forEach(work);
   for (const e of o.errors) {
     work(e);
     const [gs, gw] = e.g;
@@ -298,7 +299,7 @@ function throughOpening(c, S, o) {
    moves it. Sets o.hit, the chance of hitting anything. */
 export function hitChance(c, S, o) {
   const path = c.path0, n = o.tr.n;
-  o.nearby = []; o.closest = null; o.hit = 0;
+  o.nearby = []; o.closest = null; o.hit = 0; o.moves = movesAt(c, S, o);
   if (c.anyWay) flyDrifts(c, S, o);
   for (const [name, solid] of c.solids) {
     const at = closestPass(c, solid, path, n);
@@ -355,6 +356,7 @@ export function clearAndIn(c, S, o) {
 /* Where in the opening to aim instead, given what the ball could clip on the way there. Everything is
    treated as moving in a straight line with the aim, which only holds nearby: up to `far` meters off. */
 export function betterAim(c, o, sideways, far) {
+  o.moves.forEach(o.work);
   const [A, B] = o.moves, det = A.g[0] * B.g[1] - A.g[1] * B.g[0];
   if (!sideways && Math.abs(det) < 1e-9 || sideways && Math.abs(B.g[0]) < 1e-9) return null;
   const all = [...o.nearby.map(r => ({ d: r.d, m: r.m, sig: r.sig, go: r.moves, faster: r.faster })),
