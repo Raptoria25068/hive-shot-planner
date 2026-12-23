@@ -260,6 +260,9 @@ function staysIn(c, o) {
   return ((base.captured ? 1 : 0) + from(a, 0, c.cor) + from(-a, 0, c.cor) + from(0, b, c.cor) + from(0, -b, c.cor) + from(0, 0, Math.max(c.cor - 0.1, 0)) + from(0, 0, Math.min(c.cor + 0.1, 0.95))) / 7;
 }
 
+/* The smallest gain worth another flight: less when only a few balls miss. */
+const worth = (o, most) => Math.min(most, 0.2 * o.missAll);
+
 /* ---------- one spot ---------- */
 const STEP_DEG = 5;
 const WHY = ["close", "flat", "fast", "slow", "short", "edge"];
@@ -318,38 +321,65 @@ export function evalCell(c, cx, cy, anywhere = false) {
     if (!o) break;
     shots.push(o); shots.sort((p, q) => p.miss - q.miss);
   }
-  // Best first, checking each on the way there and inside the CELL, until no other could beat it.
-  let best = null;
+  // Fly a shot in full detail at a point in the opening, and count everything that could go wrong.
   c.dt = STEP;
+  const settle = q => { q.miss = roughMiss(c, q, q.s, q.w); return finish(c, S, q); };
+  const shoot = (deg, aim, was) => {
+    const T = spotIn(c, ...aim);
+    let o;
+    if (freeAim === "sideways") o = at(deg, [c.M0[0] + aim[0], mid[1], mid[2]]);
+    else if (!c.rpmFixed) o = at(deg, T, was);
+    else {
+      const hoods = aimHoods(c, S, T, c.rpm[0] * c.vPerRpm).hoods.sort((a, b) => Math.abs(a - deg) - Math.abs(b - deg));
+      o = hoods.length ? at(hoods[0], T) : null;
+    }
+    return o && settle(o);
+  };
+  // Aim again with what the real flights showed. Where good shots clip something on the way, weigh
+  // every way to miss and aim where the fewest happen.
+  const clips = q => !c.anyWay && q.chance <= q.through * q.kept - worth(q, 0.01);
+  const around = q => {
+    for (let k = 0, far = 0.12; k < (q.chance < 0.15 ? 2 : 5) && q.chance < 0.999; k++) {
+      const past = clips(q);
+      let aim = null;
+      if (past) {
+        const to = betterAim(c, q, freeAim === "sideways", far);
+        if (to && to.gain > (q.chance < 0.15 ? 0.03 : worth(q, 0.01))) aim = to.aim;
+      } else if (q.chance > 0.02) {
+        slideAim(c, q, freeAim);
+        if (Math.hypot(q.aim[0] - q.s, q.aim[1] - q.w) > 0.004) aim = q.aim;
+      }
+      const again = aim && shoot(q.deg, aim, q.ratio), won = again ? q.missAll - again.missAll : 0;
+      if (won > 0) q = again; else if (past && again) far /= 2;
+      if (!past && won < worth(q, 0.01) || !again) break;
+    }
+    return q;
+  };
+  const blocked = q => clips(q) && q.chance > 0.05 && q.through - q.chance > 0.01;
+  // Best first, until no other could beat it.
+  let best = null;
   if (c.anyWay) shots.length = Math.min(shots.length, 3);      // every direction gets flown, so only the best few
   for (const o of shots) {
     // Another angle can only win back what the best one loses on the way there or by bouncing out.
-    if (best && (o.miss >= best.missAll || o.miss - best.first > best.through - best.chance - 0.005)) break;
-    // Fly it again in full detail, at the point it would like best.
-    const aimed = aim => {
-      const T = spotIn(c, ...aim);
-      if (freeAim === "sideways") return at(o.deg, [c.M0[0] + aim[0], mid[1], mid[2]]);
-      if (!c.rpmFixed) return at(o.deg, T, o.ratio);
-      const hoods = aimHoods(c, S, T, c.rpm[0] * c.vPerRpm).hoods.sort((a, b) => Math.abs(a - o.deg) - Math.abs(b - o.deg));
-      return hoods.length ? at(hoods[0], T) : null;
-    };
-    const settle = q => { q.miss = roughMiss(c, q, q.s, q.w); return finish(c, S, q); };
-    let q = aimed(o.aim) || aimed([0, (c.kr * c.Hp) / (1 + c.kr)]);
+    if (best && (o.miss >= best.missAll || o.miss - best.first > best.through - best.chance - worth(best, 0.005))) break;
+    let q = shoot(o.deg, o.aim, o.ratio) || shoot(o.deg, [0, (c.kr * c.Hp) / (1 + c.kr)], o.ratio);
     if (!q) continue;
-    settle(q);
-    // Where the straight-line spread was off, aim once more with what the real flights showed. Where good
-    // shots clip something on the way, weigh every way to miss and aim where the fewest happen.
-    const rough = c.anyWay || q.chance > q.through * q.kept - 0.01;
-    if (rough) {
-      const again = q.chance > 0.02 && q.chance < 0.999 && (slideAim(c, q, freeAim), Math.hypot(q.aim[0] - q.s, q.aim[1] - q.w) > 0.004) && aimed(q.aim);
-      if (again && settle(again).missAll < q.missAll) q = again;
-    } else for (let k = 0, far = 0.12; k < 4; k++) {
-      const to = betterAim(c, q, freeAim === "sideways", far), again = to && to.gain > (q.chance < 0.15 ? 0.03 : 0.01) && aimed(to.aim);
-      if (!again) break;
-      if (settle(again).missAll < q.missAll) q = again; else far /= 2;
-    }
+    q = around(q);
     q.first = o.miss;
     if (!best || q.missAll < best.missAll) best = q;
+  }
+  // With something straight ahead, the way past may be on either side of it, or over or under it at a
+  // hood angle between the ones tried.
+  if (best && blocked(best)) for (const s of [-0.13, 0, 0.13]) {
+    const o = Math.hypot(s - best.s, 0.15 - best.w) > 0.06 && shoot(best.deg, [s, 0.15], best.ratio), end = o && o.chance > 0.05 && around(o);
+    if (end && end.missAll < best.missAll) best = end;
+  }
+  for (const turn of best && !c.hoodFixed && !c.rpmFixed ? [2, -2] : []) {
+    for (let k = 0; k < 2 && blocked(best); k++) {
+      const deg = clamp(best.deg + turn, ...c.hood), o = Math.abs(deg - best.deg) > 0.5 && shoot(deg, [best.s, best.w], best.ratio), end = o && around(o);
+      if (!end || end.missAll >= best.missAll) break;
+      best = end;
+    }
   }
   if (!best) { res.why = WHY[why] || "slow"; return res; }
   res.best = best; res.chance = best.chance;

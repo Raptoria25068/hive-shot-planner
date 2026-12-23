@@ -23,13 +23,13 @@ Green spots are Guaranteed: at least 99.7% of shots go in. Yellow is Likely (70%
 
 The ball flies in 3D with gravity, drag and backspin lift, in steps of 8 ms. Each ball slows the flywheel, and the motor brings it back up before the next one.
 
-The HIVES, the frame and the keep-outs come from Section 9 of the Competition Manual (TU06). The ball has to miss both HIVES and the frame, go through the opening of your raised CELL, and stay in after it bounces.
+The HIVES, the frame and the keep-outs come from Section 9 of the Competition Manual (TU06). The ball has to miss both HIVES and the frame, go through the opening of your raised CELL, and stay in after it bounces. Close to the HIVE, the planner aims to one side of the opening so the ball doesn't clip a CELL on its way up.
 
 The chance comes from how far off things get: hood, aim, flywheel, ball to ball, position, drag. Every ± covers 19 shots in 20. The planner works out where those errors send the ball, and how much of that spread fits through the opening.
 
 ## How far to trust it
 
-The tests fly thousands of shots with random errors in a second simulator, written separately from the first. Where the planner says Guaranteed, at least 99% of those shots went in. Elsewhere it is usually within 4 points. The worst was 10 points off, at spots where the ball only just gets past the other HIVE.
+The tests fly thousands of shots with random errors in a second simulator, written separately from the first. We compared the two at about 340 spots. Where the planner says Guaranteed, at least 99% of the shots went in. Elsewhere it was usually within 4 points, and never more than 8 off.
 
 Both simulators share the same guesses about the real world. Nobody has published drag or lift for POLLEN and NECTAR, so those start from wind-tunnel numbers for pickleballs. The sizes of the rim and the frame's tubes are read off the manual's drawings. Take test shots before you count on it.
 
