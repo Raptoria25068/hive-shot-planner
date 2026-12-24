@@ -1,6 +1,6 @@
 /* From errors to a chance. Every error is a bell curve whose ± value covers 19 shots in 20. Each one
    moves the landing point in the opening, and the ball's path past the HIVES, by a known amount per unit. */
-import { fly, STEP } from "./flight.js";
+import { fly, STEP, LANE, board, flyTogether } from "./flight.js";
 import { closestPass } from "./hive.js";
 
 /* Chance that a normal value lands more than z spreads above its mean. */
@@ -214,19 +214,25 @@ function flyDrifts(c, S, o) {
   });
 }
 
+const gaps = new Float64Array(5);
 /* Share of balls expected to miss the opening, from the chance of missing over each edge: quick, smooth,
-   and close to exact when misses are rare. Used to compare shots. */
-export function roughMiss(c, o, s, w) {
+   and close to exact when misses are rare. Used to compare shots. most: past this, the answer is only that it's more. */
+export function roughMiss(c, o, s, w, most = Infinity) {
   const E = c.edges, n = o.lands.length;
+  for (let k = 0; k < 5; k++) gaps[k] = E[k][0] * s + E[k][1] * w - E[k][2] - o.ins[k] - (o.off ? o.off[k] : 0);
   let total = 0;
   for (let j = 0; j < n; j++) {
+    const { ds, dw } = o.lands[j];
     let sum = 0, inside = 1;
     for (let k = 0; k < 5; k++) {
-      const T = o.edges[k], gap = E[k][0] * s + E[k][1] * w - E[k][2] - o.ins[k] - (o.off ? o.off[k] : 0);
-      const miss = tail(Math.min((gap + T[0] * o.lands[j].ds + T[1] * o.lands[j].dw) / o.edgeSpread[k], 36));
+      const T = o.edges[k], z = (gaps[k] + T[0] * ds + T[1] * dw) / o.edgeSpread[k];
+      if (z > 9 && sum >= 1e-6) continue;          // too rare to change `inside` at all
+      const miss = tail(Math.min(z, 36));
       sum += miss; inside *= 1 - miss;
+      if (sum >= 1e-6 && (total + (1 - inside)) / n > most) return Infinity;
     }
     total += sum < 1e-6 ? sum : 1 - inside;
+    if (total / n > most) return Infinity;
   }
   return total / n;
 }
@@ -255,18 +261,43 @@ function deck(k) {
 }
 /* Balls as they come in at the opening, with every error drawn from its bell curve `wide` times over, and the
    same every time. Every ball is flown, and each(landing, bounce, grip) is called for the ones that fit,
-   until it returns false. count: at most 400. */
-export function arrivals(c, S, o, count, wide, each) {
-  const w = c.wH, rpm = o.v / c.vPerRpm, shares = c.ballSpeeds(rpm), ways = o.lands.length / shares.length, by = [];
-  for (let i = 0; i < count; i++) {
-    const at = (i * 7) % o.lands.length, l = o.lands[at];
-    for (let k = 0; k < o.errors.length; k++) by[k] = wide * deck(k + 2)[i];
-    const t = flyOff(c, S, o, by, null, { along: (shares[Math.floor(at / ways)] - 1) * o.v, vx: l.vx, vy: l.vy });
-    if (!t.crossed) continue;
-    const [s, h] = planeCoords(c, t.x, t.y, t.z), sp = Math.sqrt(t.vx * t.vx + t.vy * t.vy + t.vz * t.vz), ins = insetsFor(c, [t.vx / sp, t.vy / sp, t.vz / sp]);
-    if (!c.edges.every((E, k) => E[0] * s + E[1] * h - E[2] >= ins[k])) continue;
-    if (each(t, Math.min(Math.max(c.cor + UNEVEN * wide * deck(0)[i], 0), 0.95), Math.max(c.mu + UNEVEN * wide * deck(1)[i], 0)) === false) return;
+   until it returns false. from, count: which balls, at most 400. */
+const TOGETHER = 4, lanes = new Float64Array(TOGETHER * LANE), crossed = new Uint8Array(TOGETHER);
+export function arrivals(c, S, o, from, count, wide, each) {
+  const rpm = o.v / c.vPerRpm, shares = c.ballSpeeds(rpm), ways = o.lands.length / shares.length, by = [];
+  const decks = o.errors.map((_, k) => deck(k + 2)), bounces = deck(0), grips = deck(1), extra = { along: 0, vx: 0, vy: 0 };
+  for (let i = from; i < count; i++) {
+    const b = (i - from) % TOGETHER;
+    if (!b) {
+      const n = Math.min(TOGETHER, count - i);
+      for (let j = 0; j < n; j++) {
+        const at = ((i + j) * 7) % o.lands.length, l = o.lands[at];
+        for (let k = 0; k < decks.length; k++) by[k] = wide * decks[k][i + j];
+        extra.along = (shares[Math.floor(at / ways)] - 1) * o.v; extra.vx = l.vx; extra.vy = l.vy;
+        const { L, drag, lift } = offBy(S, o, by, extra);
+        board(c, lanes, j, L, drag, lift);
+      }
+      flyTogether(c, lanes, n, crossed);
+    }
+    if (!crossed[b]) continue;
+    const q = b * LANE, t = { x: lanes[q], y: lanes[q + 1], z: lanes[q + 2], vx: lanes[q + 3], vy: lanes[q + 4], vz: lanes[q + 5], wx: lanes[q + 6], wy: lanes[q + 7], wz: lanes[q + 8] };
+    if (!fits(c, t)) continue;
+    if (each(t, Math.min(Math.max(c.cor + UNEVEN * wide * bounces[i], 0), 0.95), Math.max(c.mu + UNEVEN * wide * grips[i], 0), i) === false) return;
   }
+}
+/* Whether a ball at the opening's plane clears all five edges. A quick sum settles nearly all of them, and
+   insetsFor has the last word on the rest. */
+function fits(c, t) {
+  const E = c.edges, N = c.nH, W = c.wH, M = c.M0, r = c.r, s = t.x - M[0], h = (t.y - M[1]) * W[1] + (t.z - M[2]) * W[2];
+  const dn = t.vx * N[0] + t.vy * N[1] + t.vz * N[2], dw = t.vy * W[1] + t.vz * W[2];
+  let close = false;
+  for (let k = 0; k < 5; k++) {
+    const e = E[k], room = e[0] * s + e[1] * h - e[2], dm = e[0] * t.vx + e[1] * dw, inset = r / Math.max(Math.abs(dn) / Math.sqrt(dn * dn + dm * dm), 0.2);
+    if (Math.abs(room - inset) < 1e-9) close = true; else if (room < inset) return false;
+  }
+  if (!close) return true;
+  const sp = Math.sqrt(t.vx * t.vx + t.vy * t.vy + t.vz * t.vz), ins = insetsFor(c, [t.vx / sp, t.vy / sp, t.vz / sp]);
+  return E.every((e, k) => e[0] * s + e[1] * h - e[2] >= ins[k]);
 }
 
 /* Flies the shot with every error off by its amount in `by`, in spreads. extra: speed on top of that. */
@@ -274,19 +305,24 @@ const DIRS = o => {
   const ch = Math.cos(o.psi), sh = Math.sin(o.psi), ca = Math.cos(o.alpha), sa = Math.sin(o.alpha);
   return [[ca * ch, ca * sh, sa], [-sa * ch, -sa * sh, ca], [1, 0, 0], [0, 1, 0]];
 };
-function flyOff(c, S, o, by, path, extra) {
-  const L = { ...o.L }, dirs = DIRS(o);
+function flyOff(c, S, o, by, path) {
+  const { L, drag, lift } = offBy(S, o, by);
+  return fly(c, L, "mouth", { drag, lift, path });
+}
+function offBy(S, o, by, extra) {
+  const L = { ...o.L }, dirs = o.dirs ??= DIRS(o);
   if (extra) { L.vx += extra.along * dirs[ALONG][0] + extra.vx; L.vy += extra.along * dirs[ALONG][1] + extra.vy; L.vz += extra.along * dirs[ALONG][2]; }
   let drag = 1, lift = 1, turn = 0, px = 0, py = 0, pz = 0;
-  o.errors.forEach((e, i) => {
-    for (const [k, a] of e.f) {
-      const x = a * by[i];
+  for (let i = 0; i < o.errors.length; i++) {
+    const e = o.errors[i], f = e.f;
+    for (let j = 0; j < f.length; j++) {
+      const k = f[j][0], x = f[j][1] * by[i];
       if (k === DRAG) drag += x; else if (k === LIFT) lift += x;
       else { L.vx += x * dirs[k][0]; L.vy += x * dirs[k][1]; L.vz += x * dirs[k][2]; }
     }
     turn += e.turn * by[i];
     if (e.p) { px += e.p[0] * by[i]; py += e.p[1] * by[i]; pz += e.p[2] * by[i]; }
-  });
+  }
   if (turn) {
     const ct = Math.cos(turn), st = Math.sin(turn), rot = (x, y) => [x * ct - y * st, x * st + y * ct];
     const [ex, ey] = rot(L.ex - S.cx, L.ey - S.cy);
@@ -294,7 +330,7 @@ function flyOff(c, S, o, by, path, extra) {
     [L.vx, L.vy] = rot(L.vx, L.vy); [L.wx, L.wy] = rot(L.wx, L.wy);
   }
   L.ex += px; L.ey += py; L.ez += pz;
-  return fly(c, L, "mouth", { drag, lift, path });
+  return { L, drag, lift };
 }
 
 /* The spreads treat every effect as a straight line. This checks each near miss with one real flight, at

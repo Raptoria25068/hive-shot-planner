@@ -17,7 +17,7 @@ const nameOf = f => NAMES[f.k] || f.label;
 /* What a team can turn, bend or type in after the robot is built. Only these get a tip. */
 const TUNABLE = new Set(["hoodLo", "hoodHi", "hoodAt", "rpmTop", "rpmAt", "compression", "topRatio"]);
 
-let host = null, f = null, span = [0, 1], rows = new Map(), hovered = null, main = null, small = null, say = null, use = null, box = null, nowText = null, key = "", rest = 0;
+let host = null, f = null, span = [0, 1], field = new Map(), here = new Map(), hovered = null, main = null, small = null, say = null, use = null, box = null, nowText = null, key = "", rest = 0;
 export function openWhatIf(el) { host = el; draw(); }
 export function ask(k) { prefs.ask = k; savePrefs(); }
 
@@ -30,17 +30,21 @@ const isSpeed = () => f.k === "rpmTop" || f.k === "rpmAt";
 const whole = () => f.step >= 1 && !f.unit;
 const fine = () => (whole() ? f.step : fineStep(span[1] - span[0], f.step));
 const snap = v => { const s = fine(); return round(Math.round(v / s) * s); };
-/* Values to work out, in order: yours, then a rough curve, then the gaps halved until it's smooth. */
+/* Values to work out, in order: yours, then a rough curve across the whole range, then the gaps halved until it's smooth. */
+const ROUGH = 12;
 function values() {
   const [lo, hi] = span, out = new Set([now()]), most = whole() ? hi - lo : CORES >= 8 ? 48 : 24, far = v => Math.abs(v - now());
-  for (let n = Math.min(12, most); n <= most; n *= 2) Array.from({ length: n + 1 }, (_, i) => Math.min(hi, Math.max(lo, snap(lo + (hi - lo) * i / n)))).sort((a, b) => far(a) - far(b)).forEach(v => out.add(v));
+  const first = Math.min(ROUGH, most), steps = [Math.ceil(first / 4), Math.ceil(first / 2)];
+  for (let n = first; n <= most; n *= 2) steps.push(n);
+  for (const n of steps) Array.from({ length: n + 1 }, (_, i) => Math.min(hi, Math.max(lo, snap(lo + (hi - lo) * i / n)))).sort((a, b) => far(a) - far(b)).forEach(v => out.add(v));
   return [...out];
 }
-const done = () => [...rows.values()].sort((a, b) => a[0] - b[0]);
+/* field: value -> [value, Guaranteed, Likely, Possible] as shares of the field. here: value -> [value, chance from the robot's spot]. */
+const done = rows => [...rows.values()].sort((a, b) => a[0] - b[0]);
 /* The row at any value: worked out, or between the two next to it. */
-function rowAt(v) {
+function rowAt(rows, v) {
   if (rows.has(v)) return rows.get(v);
-  const all = done(), b = all.findIndex(r => r[0] > v);
+  const all = done(rows), b = all.findIndex(r => r[0] > v);
   if (b < 1) return null;
   const p = all[b - 1], q = all[b], t = (v - p[0]) / (q[0] - p[0]);
   return p.map((a, i) => a + t * (q[i] - a));
@@ -67,11 +71,11 @@ export function draw() {
   })])));
   hovered = null;
   const mark = ({ g, X, ink }) => { g.strokeStyle = ink; g.lineWidth = 1.5; g.beginPath(); g.moveTo(X(now()), 8); g.lineTo(X(now()), g.h - 24); g.stroke(); };
-  const dot = ({ g, X, Y, at, ink }, y, color) => { const r = at !== null && rowAt(at); if (r) { g.beginPath(); g.arc(X(at), Y(y(r)), 4.5, 0, 7); g.fillStyle = color; g.fill(); g.strokeStyle = ink; g.lineWidth = 1.5; g.stroke(); } };
+  const dot = ({ g, X, Y, at, ink }, rows, y, color) => { const r = at !== null && rowAt(rows, at); if (r) { g.beginPath(); g.arc(X(at), Y(y(r)), 4.5, 0, 7); g.fillStyle = color; g.fill(); g.strokeStyle = ink; g.lineWidth = 1.5; g.stroke(); } };
   const shared = { x: span, y: [0, 1], say: v => text(v), sayY: v => `${Math.round(100 * v)}%`, snap, step: fine(), now, pick: v => set(f.k, v), over };
-  main = chart({ ...shared, label: `${nameOf(f)}, and the share of the field you can score from`, draw: p => { bands(p, done()); mark(p); dot(p, good, "#eab308"); } });
+  main = chart({ ...shared, label: `${nameOf(f)}, and the share of the field you can score from`, draw: p => { bands(p, done(field)); mark(p); dot(p, field, good, "#eab308"); } });
   small = chart({ ...shared, label: `${nameOf(f)}, and the chance from the robot's spot`, low: true, draw: p => {
-    const { g, X, Y } = p; g.strokeStyle = "#3b82f6"; g.lineWidth = 2; g.lineJoin = "round"; g.beginPath(); done().forEach(r => g.lineTo(X(r[0]), Y(r[4]))); g.stroke(); mark(p); dot(p, r => r[4], "#3b82f6");
+    const { g, X, Y } = p; g.strokeStyle = "#3b82f6"; g.lineWidth = 2; g.lineJoin = "round"; g.beginPath(); done(here).forEach(r => g.lineTo(X(r[0]), Y(r[1]))); g.stroke(); mark(p); dot(p, here, r => r[1], "#3b82f6");
   } });
   say = h("span", { class: "num" }); use = button("", () => { const b = best(); if (b) set(f.k, b[0]); }, { cls: "go" });
   box = numberBox(f, () => state.vals[f.k], v => set(f.k, v), { name: nameOf(f) });
@@ -85,40 +89,41 @@ function over(v) {
   hovered = v; main.show(v); small.show(v); tell();
   // Rest on a value and it's worked out exactly.
   clearTimeout(rest);
-  if (v !== null && !rows.has(v)) rest = setTimeout(() => solve([v], true), 90);
+  if (v !== null && !field.has(v)) rest = setTimeout(() => solve([v], true), 90);
 }
 /* Fills in the curves. What's already known stays. */
 function run() {
   const k = curveKey();
-  if (k !== key) { rows = new Map(); key = k; }
-  solve(values().filter(v => !rows.has(v)));
+  if (k !== key) { field = new Map(); here = new Map(); key = k; }
+  solve(values().filter(v => !field.has(v) || !here.has(v)));
   paint();
 }
 function solve(xs, next = false) {
-  const jobs = [], back = [], parts = xs.map(() => []), into = rows;
+  const jobs = [], back = [], fields = xs.map(() => []), spots = xs.map(() => []), into = field;
   xs.forEach((v, i) => { const sets = Object.values(engineSettings(settingOf(v))); sets.forEach(P => { jobs.push(P); back.push([i, sets.length]); }); });
-  tryValues(jobs, state.spot, (j, out) => {
-    const [i, need] = back[j];
-    parts[i].push(out);
-    if (parts[i].length < need || into !== rows) return;
-    const low = k => Math.min(...parts[i].map(p => p.cover[k])), at3 = low(3), at2 = Math.min(...parts[i].map(p => p.cover[3] + p.cover[2])) - at3, at1 = Math.min(...parts[i].map(p => 1 - p.cover[0])) - at3 - at2;
-    rows.set(xs[i], [xs[i], at3, at2, at1, Math.max(0, Math.min(...parts[i].map(p => p.chance)))]);
-    paint();
-  }, next);
+  // With both balls, the worse one counts.
+  const both = (parts, j, out, then) => { const [i, need] = back[j]; parts[i].push(out); if (parts[i].length === need && into === field) { then(xs[i], pick => Math.min(...parts[i].map(pick))); soon(); } };
+  tryValues(jobs, state.spot, {
+    onField: (j, out) => both(fields, j, out, (v, low) => { const at3 = low(p => p[3]), at2 = low(p => p[3] + p[2]) - at3; field.set(v, [v, at3, at2, low(p => 1 - p[0]) - at3 - at2]); }),
+    onSpot: (j, out) => both(spots, j, out, (v, low) => here.set(v, [v, Math.max(0, low(p => p))])),
+  }, (ROUGH + 2) * (back[0]?.[1] || 1), next);
 }
-const busy = () => values().some(v => !rows.has(v));
+const busy = () => values().some(v => !field.has(v) || !here.has(v));
 function paint() { main.paint(); small.paint(); tell(); main.setAttribute("aria-busy", String(busy())); }
+/* Answers can come many at a time. One repaint shows them all. */
+let painting = 0;
+function soon() { painting ||= requestAnimationFrame(() => { painting = 0; if (host) paint(); }); }
 /* The value that covers the most field at Likely or better, that the motor can reach. The nearest one wins a tie. */
 function best() {
   if (!TUNABLE.has(f.k) || busy()) return null;
-  const most = isSpeed() ? MOST_RPM(state.vals) : Infinity, can = done().filter(r => r[0] <= most);
+  const most = isSpeed() ? MOST_RPM(state.vals) : Infinity, can = done(field).filter(r => r[0] <= most);
   if (!can.length) return null;
   const top = Math.max(...can.map(good));
   return can.filter(r => good(r) >= top - 0.004).sort((a, b) => Math.abs(a[0] - now()) - Math.abs(b[0] - now()))[0];
 }
 function tell() {
-  const at = hovered ?? now(), r = rowAt(at), b = best(), mine = rows.get(now());
-  say.textContent = r ? `${text(at)}: Likely or better from ${Math.round(100 * good(r))}% of the field, ${sayChance(r[4])} from here.` : "Working it out…";
+  const at = hovered ?? now(), r = rowAt(field, at), p = rowAt(here, at), b = best(), mine = field.get(now());
+  say.textContent = r && p ? `${text(at)}: Likely or better from ${Math.round(100 * good(r))}% of the field, ${sayChance(p[1])} from here.` : "Working it out…";
   const gain = b && mine ? Math.round(100 * (good(b) - good(mine))) : 0;
   use.hidden = gain < 2;
   if (gain >= 2) use.textContent = `Use ${text(b[0])}: +${gain}% of the field`;

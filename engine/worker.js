@@ -28,17 +28,14 @@ const answer = {
   },
   spot: ({ P, x, y }) => spotDetail(ctx(P), x, y),
   row: ({ P, x, y }) => rowOf(ctx(P), x, y),
-  /* Share of the field at each level, and the chance at one spot, for one value of a setting. */
-  tryValue({ P, x, y, step }) {
-    const c = buildCtx(P), xs = gridPts(P.robotSize, step), at = [0, 0, 0, 0];
+  /* How many spots of a grid over the field are at each level, for every `of`th spot from `part` on. */
+  levels({ P, step, part, of }) {
+    const c = ctx(P), xs = gridPts(P.robotSize, step), at = [0, 0, 0, 0];
     let n = 0;
-    for (const gy of xs) for (const gx of xs) {
-      if (!canStand(c, gx * IN, gy * IN)) continue;
-      n++; at[levelOf(evalCell(c, gx * IN, gy * IN).chance)]++;
-    }
-    const r = evalCell(c, x * IN, y * IN);
-    return { cover: at.map(k => k / n), chance: r.chance };
+    for (const gy of xs) for (const gx of xs) if (canStand(c, gx * IN, gy * IN) && n++ % of === part) at[levelOf(evalCell(c, gx * IN, gy * IN, false, true).chance)]++;
+    return at;
   },
+  chance: ({ P, x, y }) => evalCell(ctx(P), x * IN, y * IN).chance,
   fit: ({ P, shots, keys }) => calibrate(P, shots, keys),
 };
 

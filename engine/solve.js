@@ -219,17 +219,23 @@ function tryShot(c, S, alpha, sol, freeAim) {
   return o;
 }
 
+/* Each way to move, with the way back. */
+const UP = [0, 1], DOWN = [0, -1], RIGHT = [1, 0], LEFT = [-1, 0];
+UP[2] = DOWN; DOWN[2] = UP; RIGHT[2] = LEFT; LEFT[2] = RIGHT;
+const SIDEWAYS = [RIGHT, LEFT], ALL_WAYS = [UP, DOWN, RIGHT, LEFT];
 /* Finds the landing point, sideways and up from this one, where the fewest balls would miss. */
 function slideAim(c, o, freeAim) {
-  let step = 0.03, s = o.s, w = o.w;
+  const ways = freeAim === "sideways" ? SIDEWAYS : ALL_WAYS;
+  let step = 0.03, s = o.s, w = o.w, back = null;
   o.miss = roughMiss(c, o, s, w);
   for (let i = 0; i < 60 && step > 0.0008; i++) {
     let moved = false;
-    for (const [a, b] of freeAim === "sideways" ? [[1, 0], [-1, 0]] : [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
-      const m = roughMiss(c, o, s + a * step, w + b * step);
-      if (m < o.miss * (1 - 1e-9)) { o.miss = m; s += a * step; w += b * step; moved = true; break; }
+    for (const go of ways) {
+      if (go === back) continue;                       // where it just came from
+      const most = o.miss * (1 - 1e-9), m = roughMiss(c, o, s + go[0] * step, w + go[1] * step, most);
+      if (m < most) { o.miss = m; s += go[0] * step; w += go[1] * step; moved = true; back = go[2]; break; }
     }
-    if (!moved) step /= 2;
+    if (!moved) { step /= 2; back = null; }
   }
   o.aim = [s, w];
 }
@@ -255,14 +261,20 @@ function tally(c, o) {
    twice as big are enough: if plenty land and none come back out, all of them stay. For the answer they're
    always counted, so a Guaranteed spot has had MANY balls stay in. Fewer do where most miss anyway. */
 const FEW = 24, SOME = 32, SURE = 100, MANY = 300, ENOUGH = 80;
-function staysIn(c, S, o, count = SOME) {
-  let n = 0, stay = 0, safe = count === SOME && capture(c, o.tr, c.cor).captured;
-  if (safe) arrivals(c, S, o, FEW, 2, (t, e, mu) => { n++; return safe = capture(c, t, e, false, mu).captured; });
+function staysIn(c, S, o, count = SOME, settled = null) {
+  let n = 0, safe = count === SOME && capture(c, o.tr, c.cor).captured;
+  if (safe) arrivals(c, S, o, 0, FEW, 2, (t, e, mu) => { n++; return safe = capture(c, t, e, false, mu).captured; });
   if (safe && n >= FEW / 2) return 1;
   const plenty = o.through > 0.9 ? MANY : ENOUGH;
-  n = 0;
-  arrivals(c, S, o, count, 1, (t, e, mu) => { n++; if (capture(c, t, e, false, mu).captured) stay++; return n < plenty || stay < n; });
-  return n ? stay / n : 1;
+  // A bigger count goes on from a smaller one, since its first balls are the same.
+  const k = o.count ??= { next: 0, n: 0, stay: 0, enough: false };
+  if (!k.enough) arrivals(c, S, o, k.next, count, 1, (t, e, mu, i) => {
+    k.n++; if (capture(c, t, e, false, mu).captured) k.stay++;
+    k.enough = k.n >= plenty && k.stay === k.n; k.next = i + 1;
+    return !k.enough && !settled?.(k.stay, k.n, count - i - 1);
+  });
+  k.next = Math.max(k.next, count);
+  return k.n ? k.stay / k.n : 1;
 }
 
 /* The smallest gain worth another flight: less when only a few balls miss. */
@@ -273,8 +285,9 @@ const STEP_DEG = 5;
 const WHY = ["close", "flat", "fast", "slow", "short", "edge"];
 
 /* The best shot from a spot (meters). Returns { chance, best, why }: chance is -1 where a robot can't
-   stand, unless asked for anywhere. why says what stops it when nothing goes in. */
-export function evalCell(c, cx, cy, anywhere = false) {
+   stand, unless asked for anywhere. why says what stops it when nothing goes in. bandOnly: the chance only
+   has to be at the right level, so the last count stops once that can't change. */
+export function evalCell(c, cx, cy, anywhere = false, bandOnly = false) {
   if (!anywhere && !canStand(c, cx, cy)) return { x: cx, y: cy, chance: -1, why: "keepout", best: null };
   const S = robotAt(c, cx, cy), res = { x: cx, y: cy, chance: 0, why: null, best: null, S };
   const mid = spotIn(c, 0, (c.kr * c.Hp) / (1 + c.kr)), shots = [];
@@ -398,7 +411,11 @@ export function evalCell(c, cx, cy, anywhere = false) {
       best = o;
     }
   }
-  if (best.chance > 0.01) recount(best, MANY);
+  if (best.chance > 0.01) {
+    const all = best.balls.reduce((x, y) => x + y, 0) / best.balls.length;
+    best.kept = staysIn(c, S, best, MANY, bandOnly ? (stay, n, left) => levelOf(all * stay / (n + left) - 1e-9) === levelOf(all * (stay + left) / (n + left) + 1e-9) : null);
+    tally(c, best);
+  }
   res.best = best; res.chance = best.chance;
   if (best.chance < 0.2) {
     res.why = best.dn > -0.35 && best.through < 0.2 && best.hit < 0.5 ? "edge" : best.hit > 0.5 && best.hit >= 1 - best.through ? "blocked" : best.kept < 0.5 ? "bounce" : c.rpmFixed || c.hoodFixed ? "fixed" : "spread";

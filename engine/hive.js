@@ -98,23 +98,32 @@ function tubeDistance(tubes, x, y, z) {
 /* The ball's closest pass to one solid along a recorded path of n steps, less its radius: below zero is
    a hit. Steps too far away to matter are skipped. A ball coming in at the target's opening doesn't
    count here, since the rim is judged on its own. One on its way up past the front does. Returns { gap, at (step), f, nx, ny, nz } or null. */
-export function closestPass(c, solid, path, n) {
+export function closestPass(c, solid, path, n, quick = true) {
   const cell = solid.u ? solid : null, measure = (x, y, z) => cell ? cellDistance(c, cell, x, y, z) : tubeDistance(solid, x, y, z);
-  let best = null, gap = Infinity, free = 0;
+  const coming = j => cell && cell.target && (path[j + 4] - path[j + 1]) * cell.u[1] + (path[j + 5] - path[j + 2]) * cell.u[2] <= 0;
+  const front = (y, z) => (y - cell.py) * cell.u[1] + (z - cell.pz) * cell.u[2] >= cell.a2 - 1e-9;
+  let best = null, gap = Infinity, free = 0, cap = Infinity;
+  // A few points along the way first: anything farther off than the closest of them isn't worth a closer look.
+  for (let i = 3; quick && i <= n; i += 4) {
+    const j = 3 * i, y = path[j + 1], z = path[j + 2];
+    if (!(coming(j - 3) && front(y, z))) cap = Math.min(cap, measure(path[j], y, z) - c.r + 1e-9);
+  }
   for (let i = 0; i < n; i++) {
     const j = 3 * i, x = path[j], y = path[j + 1], z = path[j + 2], dx = path[j + 3] - x, dy = path[j + 4] - y, dz = path[j + 5] - z;
     const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
     if (free > len) { free -= len; continue; }
-    const parts = Math.max(1, Math.ceil(len / (c.r / 3))), coming = cell && cell.target && dy * cell.u[1] + dz * cell.u[2] <= 0;
+    free = 0;
+    const parts = Math.max(1, Math.ceil(len / (c.r / 3))), inward = coming(j);
     for (let k = i === 0 ? 0 : 1; k <= parts; k++) {
       const f = k / parts, qx = x + f * dx, qy = y + f * dy, qz = z + f * dz;
       const d = measure(qx, qy, qz) - c.r;
-      const front = coming && (qy - cell.py) * cell.u[1] + (qz - cell.pz) * cell.u[2] >= cell.a2 - 1e-9;
-      if (!front && d < gap) { gap = d; best = { gap, at: i, f, nx: near.x, ny: near.y, nz: near.z }; }
-      if (d - Math.min(gap, d) > len) { free = d - gap - (1 - f) * len; break; }
+      if (d < gap && !(inward && front(qy, qz))) { gap = d; best = { gap, at: i, f, nx: near.x, ny: near.y, nz: near.z }; }
+      const least = Math.min(gap, cap);
+      if (d - least > len) { free = d - least - (1 - f) * len; break; }
     }
   }
-  return best;
+  // Distance can jump where a tube ends, and what was skipped may have mattered.
+  return gap > cap ? closestPass(c, solid, path, n, false) : best;
 }
 
 /* ---------- after a hit ---------- */
@@ -165,19 +174,20 @@ export function insidePanels(c, b, e, mu = c.mu) {
 
 /* How many steps a ball in the air has before it could touch a panel or leave. */
 function clearSteps(c, p, v, ga, gh, dt) {
-  const E = c.edges, R = c.r;
-  let first = Infinity;
-  const meet = (d, s, g) => {           // when d + s t + g t² / 2 gets to zero
-    s += g * dt / 2;
-    if (d <= 0) { first = 0; return; }
-    const q = s * s - 2 * g * d;
-    if (q < 0 || (s >= 0 && g >= 0)) return;
-    const t = 2 * d / (Math.sqrt(q) - s);
-    if (t > 0 && t < first) first = t;
-  };
-  for (let k = 0; k < 5; k++) meet(E[k][0] * p[0] + E[k][1] * p[2] - E[k][2] - R, E[k][0] * v[0] + E[k][1] * v[2], E[k][1] * gh);
-  meet(p[1] - c.tq.a1 - R, v[1], ga); meet(c.tq.a2 + R - p[1], -v[1], -ga);
-  return Math.max(Math.floor(Math.min(first, 1) / dt) - 1, 0);
+  const E = c.edges, R = c.r, p0 = p[0], p2 = p[2], v0 = v[0], v2 = v[2];
+  let first = meet(p[1] - c.tq.a1 - R, v[1], ga, dt, 1);
+  for (let k = 0; first >= 2 * dt && k < 5; k++) { const e = E[k]; first = meet(e[0] * p0 + e[1] * p2 - e[2] - R, e[0] * v0 + e[1] * v2, e[1] * gh, dt, first); }
+  if (first >= 2 * dt) first = meet(c.tq.a2 + R - p[1], -v[1], -ga, dt, first);
+  return Math.max(Math.floor(first / dt) - 1, 0);
+}
+/* When d + s t + g t² / 2 gets to zero, or `first` if that's sooner. */
+function meet(d, s, g, dt, first) {
+  s += g * dt / 2;
+  if (d <= 0) return 0;
+  const q = s * s - 2 * g * d;
+  if (q < 0 || (s >= 0 && g >= 0)) return first;
+  const t = 2 * d / (Math.sqrt(q) - s);
+  return t > 0 && t < first ? t : first;
 }
 
 /* Bounces around inside the raised CELL until the ball settles or climbs back out of the opening.

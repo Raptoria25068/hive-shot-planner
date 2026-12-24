@@ -17,7 +17,7 @@ function hire() {
   return { ask: m => new Promise((ok, bad) => { const id = ++ids; waiting.set(id, [ok, bad]); w.postMessage({ ...m, id }); }) };
 }
 export const CORES = navigator.hardwareConcurrency || 4;
-const crew = Array.from({ length: Math.max(1, Math.min(8, CORES - 1)) }, hire), scout = hire();
+const crew = Array.from({ length: Math.max(1, Math.min(12, CORES - 1)) }, hire), scout = hire();
 
 /* ---------- maps ---------- */
 /* Lines of spots across the field. A robot can't reach the edge, but the map goes a little past where
@@ -67,12 +67,23 @@ export function solveMaps(passes, onPart) {
   }
   pump();
 }
-/* Works through the queue. extra jobs (What if) go behind maps. */
-let later = [];
+/* Works through the queue: What if's first look, then maps, then the rest of What if. */
+let soon = [], later = [], helping = false;
+const trialJob = () => {
+  const a = (soon.length ? soon : later).shift();
+  a.sent = true;
+  return { m: a.m, done: out => { asked.delete(a.key); keep(a.key, out); a.then.forEach(f => f(out)); }, lost: () => asked.delete(a.key) };
+};
 function pump() {
-  while (idle.length && (queue.length || later.length)) {
-    const w = idle.pop(), job = queue.shift() || later.shift();
-    w.ask(job.m).then(job.done, () => {}).finally(() => { idle.push(w); pump(); });
+  while (idle.length && (soon.length || queue.length || later.length)) {
+    const w = idle.pop(), job = !soon.length && queue.shift() || trialJob();
+    w.ask(job.m).then(job.done, job.lost).finally(() => { idle.push(w); pump(); });
+  }
+  // The scout has nothing to do while What if is open, so it helps, one short job at a time.
+  if (!helping && !asking && (soon.length || later.length)) {
+    const job = trialJob();
+    helping = true;
+    scout.ask(job.m).then(job.done, job.lost).finally(() => { helping = false; pump(); });
   }
 }
 
@@ -92,12 +103,40 @@ function follow() {
 export const askScout = m => scout.ask(m);
 
 /* ---------- one setting at many values ---------- */
-let trial = 0;
-/* jobs: engine settings to try. each(i, answer) runs as answers come in. next puts them ahead of what's waiting, and keeps it. */
-export function tryValues(jobs, spot, each, next = false) {
-  if (!next) { trial++; later = []; }
-  const my = trial, asks = jobs.map((P, i) => ({ m: { type: "tryValue", P, x: spot.x, y: spot.y, step: 9 }, done: out => { if (my === trial) each(i, out); } }));
-  later = next ? [...asks, ...later] : asks;
+/* Answers are kept, so a setting that was open before, or a value many of them share, is there at once. */
+const known = new Map(), asked = new Map(), PARTS = 12, GRID = 9;
+function keep(key, out) { known.set(key, out); if (known.size > 8000) known.delete(known.keys().next().value); }
+function want(key, m, list, done) {
+  if (known.has(key)) { done(known.get(key)); return; }
+  const a = asked.get(key) || { key, m, then: [], sent: false };
+  a.then.push(done);
+  asked.set(key, a);
+  if (!a.sent) list.push(a);
+}
+/* Tries engine settings, in order. onField(i, share of the field at each level) and onSpot(i, chance at
+   spot) run as answers come in. The field is worked out in parts, so every worker helps with each value.
+   first: how many go ahead of maps. next puts these ahead of what's waiting, and keeps it. */
+export function tryValues(jobs, spot, { onField, onSpot }, first = jobs.length, next = false) {
+  if (!next) dropTrials();
+  const now = [], rest = [], keys = jobs.map(P => JSON.stringify(P));
+  const field = (P, i) => {
+    const at = [0, 0, 0, 0];
+    let left = PARTS;
+    for (let part = 0; part < PARTS; part++) want(`${keys[i]} ${part}`, { type: "levels", P, step: GRID, part, of: PARTS }, i < first ? now : rest, out => {
+      out.forEach((k, level) => { at[level] += k; });
+      if (!--left) { const n = at.reduce((a, b) => a + b); onField(i, at.map(k => k / n)); }
+    });
+  };
+  const here = (P, i) => want(`${keys[i]} ${spot.x} ${spot.y}`, { type: "chance", P, x: spot.x, y: spot.y }, now, out => onSpot(i, out));
+  // The first value, then one spot for all of them, which is quick, then the field for the others.
+  jobs.slice(0, 1).forEach(field); jobs.forEach(here); jobs.forEach((P, i) => i && field(P, i));
+  const others = new Set([...now, ...rest]), wait = a => !others.has(a);
+  soon = [...new Set(now), ...soon.filter(wait)]; later = [...new Set(rest), ...later.filter(wait)];
   pump();
 }
-export const dropTrials = () => { trial++; later = []; };
+/* Forgets what's waiting. What a worker has started still gets kept. */
+export function dropTrials() {
+  for (const a of [...soon, ...later]) asked.delete(a.key);
+  for (const a of asked.values()) a.then = [];
+  soon = []; later = [];
+}
