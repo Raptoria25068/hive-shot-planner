@@ -51,9 +51,9 @@ test("one 6000 rpm motor puts back hundreds of rpm a second on a 4 lb·in² whee
 test("the wheel never recovers past its set speed, and never beyond what the motor holds", () => {
   const c = engine.buildCtx(settings());
   assert.equal(c.after(2990, 5, 3000), 3000);
-  assert.equal(engine.topSpeed(settings()), 5400);
-  assert.equal(c.rpm[1], 5400);
-  assert.equal(engine.buildCtx(settings({ gear: 0.5 })).rpm[1], 2700);
+  assert.equal(engine.topSpeed(settings()), 5800);
+  assert.equal(c.rpm[1], 5800);
+  assert.equal(engine.buildCtx(settings({ gear: 0.5 })).rpm[1], 2900);
 });
 
 test("a heavier ball takes more from the wheel and leaves a little slower", () => {

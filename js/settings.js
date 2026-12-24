@@ -19,7 +19,7 @@ export const BASICS = [
   num("hoodHi", "Highest angle", "°", 75, 5, 88, 1, "", { when: v => v.hoodMode === "range" }),
   num("hoodAt", "Angle", "°", 60, 5, 88, 1, "", { when: v => v.hoodMode === "fixed" }),
   pick("rpmMode", "Flywheel", "range", [["range", "Changes"], ["fixed", "One speed"]], "Pick Changes if your robot sets the speed for each shot."),
-  num("rpmTop", "Top speed", "rpm", null, 500, 12000, 50, "Leave it blank to use 90% of the motor's free speed.", { auto: v => topSpeed(motorOf(v)), when: v => v.rpmMode === "range" }),
+  num("rpmTop", "Top speed", "rpm", null, 500, 12000, 50, "Leave it blank to use 97% of the motor's free speed.", { auto: v => topSpeed(motorOf(v)), when: v => v.rpmMode === "range" }),
   num("rpmAt", "Speed", "rpm", 3000, 300, 12000, 50, "", { when: v => v.rpmMode === "fixed" }),
   num("wheelD", "Wheel size", "in", 4, 2, 6, 0.25, "Across the flywheel."),
   pick("spinDir", "Spin", "back", [["back", "Backspin"], ["top", "Topspin"]], "Backspin: the flywheel is under the ball. Topspin: it's over the ball, which then drops faster and kicks deeper into the CELL."),

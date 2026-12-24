@@ -9,7 +9,7 @@ export const MOTORS = {
   gobilda: { name: "goBILDA 6000 rpm", rpm: 6000, torque: 0.1442 },   // 5203-2402-0001, 1.47 kg·cm
   rev: { name: "REV HD Hex", rpm: 6000, torque: 0.105 },              // REV-41-1291, bare
 };
-const HOLDS = 0.9;            // share of free speed a motor can hold against friction and a used battery
+const HOLDS = 5800 / 6000;    // share of free speed a motor can hold: 5800 rpm from a 6000 rpm one
 const WHEEL_SQUEEZE = 0.2;    // share of the squeeze the wheel's tread takes; the ball takes the rest
 const GRIP_IN = 0.08;         // squeeze at which slip mostly stops
 
