@@ -31,11 +31,11 @@ export function showShot(all) {
   const l = levelOf(d.chance), can = d.hood !== undefined && l > 0, body = [];
   if (v.ball === "both") body.push(h("div", { class: "bar" }, segmented("Ball shown", [["pollen", "POLLEN"], ["nectar", "NECTAR"]], which, b => { which = b; picked = true; calls.ball(); })));
   body.push(h("div", { class: "verdict" }, h("b", { class: "num l" + l }, sayChance(Math.max(d.chance, 0))), h("span", {}, "go in"), h("span", { class: "word l" + l }, LEVEL_NAMES[l])));
-  if (d.why && l < 1) body.push(h("p", { class: "why" }, longWhy(d.why, d.hit)));
-  else if (d.hit && d.hit.chance > 0.02) body.push(h("p", { class: "why" }, `${inTheWay(d.hit.what)} is close. It stops ${sayChance(d.hit.chance)} of shots.`));
-  else if (d.kept < 0.99) body.push(h("p", { class: "why" }, state.vals.spinDir === "top" ? "Some bounce back out." : "Some bounce back out. Try topspin."));
-  const dial = (name, value, unit) => h("div", {}, h("dt", {}, name), h("dd", {}, can ? value : "–", can && unit ? h("small", {}, unit) : null));
-  body.push(h("dl", { class: "dials" }, dial("Hood", can && `${n(d.hood, 1)}°`), dial("Flywheel", can && n(d.rpm), "rpm"), dial("Heading", can && `${n(d.heading, 1)}°`)));
+  // Both of these are always here and always the same height, so nothing below moves while the robot is dragged.
+  const note = d.hit && d.hit.chance > 0.02 ? `${inTheWay(d.hit.what)} is close. It stops ${sayChance(d.hit.chance)} of shots.` : d.kept < 0.99 ? (v.spinDir === "top" ? "Some bounce back out." : "Some bounce back out. Try topspin.") : "";
+  body.push(h("p", { class: "note" }, can ? note : ""));
+  const dial = (name, value, unit) => h("div", {}, h("dt", {}, name), h("dd", {}, value, unit ? h("small", {}, unit) : null));
+  body.push(can ? h("dl", { class: "dials" }, dial("Hood", `${n(d.hood, 1)}°`), dial("Flywheel", n(d.rpm), "rpm"), dial("Heading", `${n(d.heading, 1)}°`)) : h("p", { class: "dials why" }, longWhy(d.why, d.hit)));
   body.push(h("canvas", { id: "side", role: "img", "aria-label": `Side view of the shot${can ? `, ${n(d.apex)} inches high at the top` : ""}` }));
   body.push(h("div", { class: "bar" }, button("Replay", calls.replay, { ...(d.path ? {} : { "aria-disabled": "true" }), title: d.path ? "" : "There's no shot to play" }), button("3D", calls.open3d), h("span", { class: "mute", style: "font-size:12px" }, "20 more shots. Red ones miss.")));
   if (can) {
