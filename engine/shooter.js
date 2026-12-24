@@ -30,16 +30,17 @@ export function shooter(P, r, m) {
   const grip = onset > 0 ? 1 - Math.exp(-Math.max(P.compression, 0) / onset) : 1;
   const top = Math.min(Math.max(P.topRatio || 0, -0.5), 2);
   const kv = Math.min(Math.max(P.eff / 100, 0.01), 1) * grip * (1 + top) / 2;   // ball speed / wheel surface speed
-  const roll = (1 - top) / (1 + top);                                          // backspin, as a share of rolling
+  const spin = (1 - top) / (1 + top);                                          // as a share of rolling
   const I = Math.max(P.inertia, 0.01) * 0.45359237 * IN * IN;
-  const wheelPush = (1 + (2 / 3) * (r / re) ** 2 * roll) / 2, hoodPush = 1 - wheelPush;
+  const wheelPush = (1 + (2 / 3) * (r / re) ** 2 * spin) / 2, hoodPush = 1 - wheelPush;
   const q = P.sag === false ? 0 : m * kv * Rc * Rc * (wheelPush + top * hoodPush) / I;
 
   const motor = MOTORS[P.motor] || MOTORS.gobilda, gear = P.gear > 0 ? P.gear : 1;
   const free = motor.rpm * gear, torque = motor.torque * Math.max(1, Math.round(P.motors || 1)) / gear;
   const tau = I * free * RPM / torque;
   return {
-    Rc, re, grip, kv, roll, I,
+    Rc, re, grip, kv, I,
+    roll: P.spinDir === "top" ? -spin : spin,  // backspin is positive
     dip: q / (1 + q),                          // share of the set speed one ball takes
     vPerRpm: RPM * kv * Rc / (1 + q),          // m/s of ball per rpm set before the shot
     /* Wheel speed `gap` seconds after a ball leaves it at `rpm`, at full power until it reaches `set`. */

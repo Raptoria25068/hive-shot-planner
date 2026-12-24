@@ -145,7 +145,7 @@ export function throughHood({ m, r, R, I, omega, top = 0, squeezeN = 400, mu = 0
 
 /* Flies one ball and says what became of it: "in", "out" (bounced back out), "hit" (a CELL or the
    frame) or "miss". cells come from hives(); bars are [from, to, radius]. */
-export function shoot(b, cells, bars, p, v, spin, { h = 0.001, e = 0.5, along = 0.8, rim = 0 } = {}) {
+export function shoot(b, cells, bars, p, v, spin, { h = 0.001, e = 0.5, mu = 0.25, rim = 0 } = {}) {
   const T = cells.find(c => c.target), mouth = T.faces.find(f => f.name === "mouth");
   const side = q => dot(add(q, mouth.p, -1), mouth.n);
   for (let t = 0; t < 4; t += h) {
@@ -163,7 +163,7 @@ export function shoot(b, cells, bars, p, v, spin, { h = 0.001, e = 0.5, along = 
         const f2 = T.faces[k], from = add(q, T.rim[k], -1), nrm = cross(cross(f2.n, mouth.n), dir);
         if (dot(from, f2.n) > 0 || Math.abs(dot(from, nrm)) / len(nrm) < b.r) return { end: "miss", what: "rim " + f2.name, p: q, v: vq, t };
       }
-      return { ...rattle(b, T, q, vq, e, along), p: q, v: vq, t };
+      return { ...rattle(b, T, q, vq, spin, e, mu), p: q, v: vq, t };
     }
     if (p2[2] < b.r) return { end: "miss", what: "floor", p: p2, t };
     p = p2; v = v2;
@@ -171,8 +171,10 @@ export function shoot(b, cells, bars, p, v, spin, { h = 0.001, e = 0.5, along = 
   return { end: "miss", what: "time", p, t: 4 };
 }
 
-/* Bounces inside the CELL until it settles or leaves through the opening. */
-function rattle(b, T, p, v, e, along) {
+/* Bounces inside the CELL until it settles or leaves through the opening. Each hit is worked out from
+   momentum: the push into the panel first, then friction where they touch, up to mu times that push or
+   whatever stops the slip, whichever is less. The ball is a thin shell. */
+export function rattle(b, T, p, v, spin, e, mu) {
   const h = 0.0002, walls = T.faces.slice(0, 6), mouth = T.faces[6];
   let slow = 0;
   for (let t = 0; t < 3; t += h) {
@@ -183,17 +185,22 @@ function rattle(b, T, p, v, e, along) {
       p = add(p, f.n, gap);
       const vn = dot(v, f.n);
       if (vn <= 0) continue;
-      const tang = add(v, f.n, -vn);
-      v = add(add([0, 0, 0], tang, vn > 0.25 ? along : 1), f.n, -e * vn);
+      const push = b.m * (1 + e) * vn, arm = [b.r * f.n[0], b.r * f.n[1], b.r * f.n[2]], I = 2 / 3 * b.m * b.r * b.r;
+      const at = add(v, cross(spin, arm)), slide = add(at, f.n, -dot(at, f.n)), speed = len(slide);
+      v = add(v, f.n, -push / b.m);
+      if (speed < 1e-9) continue;
+      const rub = Math.min(mu * push, speed / (1 / b.m + b.r * b.r / I)), J = add([0, 0, 0], slide, -rub / speed);
+      v = add(v, J, 1 / b.m); spin = add(spin, cross(arm, J), 1 / I);
     }
     if (dot(add(p, mouth.p, -1), mouth.n) > b.r) return { end: "out", settle: t };
-    slow = len(v) < 0.2 ? slow + h : 0;
+    slow = len(v) < 0.2 && b.r * len(spin) < 0.2 ? slow + h : 0;
     if (slow > 0.06) return { end: "in", settle: t };
   }
   return { end: "in", settle: 3 };
 }
 
-/* Fires N shots with every error drawn at random (the ± settings are two spreads) and returns the share
+/* No two balls bounce or grip quite alike: ± 0.1 on both.
+   Fires N shots with every error drawn at random (the ± settings are two spreads) and returns the share
    that stay in the CELL. The robot aims for where it thinks it is; the ball leaves from where it is.
    shot: { hood, heading (radians), rpm, vPerRpm, spinPerMps } plus the robot's spot x, y in inches. */
 export function simulate(P, shot, N, seed = 1, h = 0.004) {
@@ -215,7 +222,7 @@ export function simulate(P, shot, N, seed = 1, h = 0.004) {
     const c = Math.cos(psi), s = Math.sin(psi), fx = c * P.exitFwd * IN - s * P.exitLat * IN, fy = s * P.exitFwd * IN + c * P.exitLat * IN;
     const w = turn + off[2], p = [cx + fx, cy + fy, P.launchH * IN - z(P.eField) * IN];
     const vel = [v * Math.cos(hood) * c + vr[0] + off[0] - w * fy, v * Math.cos(hood) * s + vr[1] + off[1] + w * fx, v * Math.sin(hood)];
-    const spin = shot.spinPerMps * v, out = shoot(ball, cells, bars, p, vel, [spin * s, -spin * c, 0], { h, e: P.cor, rim: 0.5 * IN });
+    const spin = shot.spinPerMps * v, out = shoot(ball, cells, bars, p, vel, [spin * s, -spin * c, 0], { h, e: Math.min(Math.max(P.cor + z(0.1), 0), 0.95), mu: Math.max(P.mu + z(0.1), 0), rim: 0.5 * IN });
     if (out.end === "in") scored++; else { const k = out.end + (out.what ? " " + out.what : ""); why[k] = (why[k] || 0) + 1; }
   }
   return { share: scored / N, why };

@@ -1,19 +1,27 @@
-/* The shot in 3D. three.js loads the first time this opens. Inches, z up. */
+/* The shot in 3D, with every ball in the row bouncing until it settles. three.js loads the first time
+   this opens. Inches, z up. */
 import { h, iconButton, button } from "./controls.js";
-import { KEEP_OUTS } from "../engine/index.js";
+import { FRAME, KEEP_OUTS } from "../engine/index.js";
 import { prefs, state } from "./store.js";
 import { FIELDS, valueOf } from "./settings.js";
 
-let T = null, gl = null, scene = null, camera = null, world = null, stage = null, ball = null, path = null, raf = 0;
-const orbit = { turn: -2.2, lean: 1.05, r: 190, at: [72, 72, 28] };
+let T = null, gl = null, scene = null, camera = null, world = null, stage = null, balls = [], raf = 0, slow = false, inside = false, geo = null, begun = 0, glide = null;
+const FAR = { turn: -2.2, lean: 1.05, r: 190 }, orbit = { ...FAR, at: [72, 72, 28] };
 
-export async function open3d(dialog, geom, d) {
+const say = h("span", { class: "mute", style: "font-size:12px" });
+
+/* row: what tumble() worked out for this shot, or nothing when there isn't one. */
+export async function open3d(dialog, geom, d, row) {
   if (!stage) {
-    stage = h("div", { id: "stage3d" });
-    dialog.append(h("div", { class: "part-head" }, h("h2", {}, "3D"), h("span", { class: "mute", style: "font-size:12px" }, "Drag to turn, scroll or pinch to zoom"), h("span", { class: "gap" }), button("Replay", play), iconButton("close", "Close", () => dialog.close())), stage);
+    const close = button("Inside", () => { inside = !inside; close.setAttribute("aria-pressed", String(inside)); aim(); run(); }, { "aria-pressed": "false", title: "Look into the CELL" });
+    const pace = button("Slow", () => { slow = !slow; pace.setAttribute("aria-pressed", String(slow)); play(); }, { "aria-pressed": "false", title: "Slow enough to see the spin" });
+    stage = h("div", { id: "stage3d", title: "Drag to turn, scroll or pinch to zoom" });
+    dialog.append(h("div", { class: "part-head" }, h("h2", {}, "3D"), say, h("span", { class: "gap" }), close, pace, button("Replay", play), iconButton("close", "Close", () => dialog.close())), stage);
     dialog.addEventListener("close", () => cancelAnimationFrame(raf));
     dialog.addEventListener("pointerdown", e => { if (e.target === dialog) dialog.close(); });
   }
+  const spin = Math.round(d?.spin || 0);
+  say.textContent = row ? (spin ? `${spin < 0 ? "Topspin" : "Backspin"}, ${Math.abs(spin).toLocaleString("en-US")} rpm` : "No spin") : "";
   dialog.showModal();
   try {
     if (!gl && !document.createElement("canvas").getContext("webgl2")) throw new Error("no WebGL");
@@ -23,7 +31,7 @@ export async function open3d(dialog, geom, d) {
     gl = null; stage.replaceChildren(h("p", {}, "This browser has 3D graphics (WebGL) turned off. Everything else still works."));
     return;
   }
-  build(geom, d); size(); play();
+  build(geom, d, row); size(); play();
 }
 
 function setup() {
@@ -34,9 +42,9 @@ function setup() {
   scene = new T.Scene(); camera = new T.PerspectiveCamera(42, 1, 1, 2000); camera.up.set(0, 0, 1);
   scene.add(new T.AmbientLight(0xffffff, 1.4));
   const sun = new T.DirectionalLight(0xffffff, 2); sun.position.set(40, -60, 160); scene.add(sun);
-  const zoom = k => { orbit.r = Math.min(Math.max(orbit.r * k, 50), 420); draw(); };
+  const zoom = k => { glide = null; orbit.r = Math.min(Math.max(orbit.r * k, 25), 420); draw(); };
   const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]); };
-  el.addEventListener("pointerdown", e => { fingers.set(e.pointerId, [e.clientX, e.clientY]); el.setPointerCapture(e.pointerId); });
+  el.addEventListener("pointerdown", e => { glide = null; fingers.set(e.pointerId, [e.clientX, e.clientY]); el.setPointerCapture(e.pointerId); });
   el.addEventListener("pointermove", e => {
     const was = fingers.get(e.pointerId);
     if (!was) return;
@@ -62,7 +70,18 @@ function tube(a, b, r, material) {
   const p = point(a), q = point(b), m = add(new T.CylinderGeometry(r, r, p.distanceTo(q), 10), material);
   m.position.copy(p).add(q).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), q.sub(p).normalize());
 }
-function build(geom, d) {
+/* A hollow ball with holes, so its spin shows. */
+function makeBall(r) {
+  const holes = 26, g = new T.Group(), skin = new T.Mesh(new T.SphereGeometry(r, 28, 18), paint(0xf59e0b));
+  const dots = new T.InstancedMesh(new T.CircleGeometry(r * 0.17, 12), paint(0x3b2503), holes), m = new T.Matrix4(), q = new T.Quaternion();
+  for (let i = 0; i < holes; i++) {
+    const z = 1 - (2 * i + 1) / holes, a = i * 2.39996, out = new T.Vector3(Math.sqrt(1 - z * z) * Math.cos(a), Math.sqrt(1 - z * z) * Math.sin(a), z);
+    dots.setMatrixAt(i, m.compose(out.clone().multiplyScalar(r * 1.004), q.setFromUnitVectors(new T.Vector3(0, 0, 1), out), new T.Vector3(1, 1, 1)));
+  }
+  g.add(skin, dots); world.add(g);
+  return g;
+}
+function build(geom, d, row) {
   if (world) { scene.remove(world); world.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); }
   world = new T.Group(); scene.add(world);
   const dark = prefs.theme === "dark", red = 0xe11d48, blue = 0x3b5bfd, v = state.vals;
@@ -84,24 +103,66 @@ function build(geom, d) {
   for (const x of [49.5, 94.5]) tube([x, 52.5, 1], [x, 91.5, 1], 1, steel);
   const s = valueOf(FIELDS.robotSize, v), t = Math.max(4, Math.min(valueOf(FIELDS.launchH, v) - 1, 18)), bot = add(new T.BoxGeometry(s, s, t - 1.5), paint(0x3b82f6, 0.45), state.spot.x, state.spot.y, t / 2 + 0.75);
   bot.rotation.z = (d?.heading ?? 90) * Math.PI / 180;
-  path = ball = null;
   const trace = (p, r, material) => { const pts = []; for (let i = 0; i < p.length; i += 3) pts.push(point(p.slice(i, i + 3))); if (pts.length > 1) add(new T.TubeGeometry(new T.CatmullRomCurve3(pts), pts.length, r, 6), material); return pts; };
   for (const q of d?.twenty || []) trace(q.path, 0.12, paint(q.end === "in" ? (dark ? 0xf8fafc : 0x334155) : 0xf87171, 0.4));
+  balls = [];
   if (d?.path) {
-    path = trace(d.path, 0.3, paint(dark ? 0xf8fafc : 0x0f172a));
-    const r = valueOf(FIELDS.ballD, v) / 2;
-    ball = add(new T.SphereGeometry(r, 20, 14), paint(0xf59e0b));
+    trace(d.path, 0.3, paint(dark ? 0xf8fafc : 0x0f172a));
+    const [first] = row.balls, r = valueOf(FIELDS.ballD, v) / 2, on = [];
+    for (let k = Math.ceil((d.path.length / 3 - 1) * 0.008 / FRAME); 6 * k < first.at.length; k += 2) on.push(...first.at.subarray(6 * k, 6 * k + 3));
+    trace(on, 0.14, paint(0xf59e0b, 0.55));
+    balls = row.balls.map(b => ({ ...b, last: b.at.length / 6 - 1, seen: 0, mesh: makeBall(r) }));
   }
-  orbit.at = [(state.spot.x + geom.mouth[0]) / 2, (state.spot.y + geom.mouth[1]) / 2, 28];
+  geo = geom; aim(true);
+}
+/* Turns the camera to the whole shot, or in through the CELL's mouth. A new shot keeps the way it was turned. */
+function aim(keep) {
+  const to = { ...FAR, at: [(state.spot.x + geo.mouth[0]) / 2, (state.spot.y + geo.mouth[1]) / 2, 28] };
+  if (inside) {
+    const c = geo.cells.find(q => q.target), mid = f => [0, 1, 2].map(m => f.reduce((t, p) => t + p[m], 0) / f.length), a = mid(c.inner), b = mid(c.outer);
+    // From the side the balls don't come from, so they don't fly through the picture.
+    const face = Math.atan2(b[1] - a[1], b[0] - a[0]), side = Math.sin(Math.atan2(state.spot.y - b[1], state.spot.x - b[0]) - face);
+    Object.assign(to, { turn: face + (side < -0.1 ? 0.75 : -0.75), lean: 1, r: 58, at: a.map((q, m) => (q + b[m]) / 2) });
+  }
+  if (keep) { glide = null; orbit.at = to.at; return; }
+  to.turn += 2 * Math.PI * Math.round((orbit.turn - to.turn) / (2 * Math.PI));
+  glide = { from: { ...orbit }, to, t0: performance.now() };
+}
+function gliding(now) {
+  if (!glide) return;
+  const x = matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : Math.min(Math.max((now - glide.t0) / 900, 0), 1), k = x * x * (3 - 2 * x), { from, to } = glide, mix = (a, b) => a + (b - a) * k;
+  for (const q of ["turn", "lean", "r"]) orbit[q] = mix(from[q], to[q]);
+  orbit.at = from.at.map((a, m) => mix(a, to.at[m]));
+  if (x === 1) glide = null;
+}
+/* Puts a ball where it is `t` seconds in, turned by all the spin since it was last drawn. */
+const turn = { by: null, axis: null };
+function place(b, t) {
+  const f = Math.min(Math.max((t - b.from) / FRAME, 0), b.last), k = Math.min(Math.floor(f), b.last - 1), at = b.at;
+  b.mesh.visible = t >= b.from;
+  b.mesh.position.set(...[0, 1, 2].map(m => at[6 * k + m] + (f - k) * (at[6 * k + 6 + m] - at[6 * k + m])));
+  if (f < b.seen) { b.seen = 0; b.mesh.quaternion.identity(); }
+  while (b.seen < f - 1e-9) {
+    const i = Math.min(Math.floor(b.seen + 1e-9), b.last), next = Math.min(i + 1, f);
+    turn.axis.fromArray(at, 6 * i + 3);
+    const w = turn.axis.length();
+    if (w > 1e-6) b.mesh.quaternion.premultiply(turn.by.setFromAxisAngle(turn.axis.divideScalar(w), w * (next - b.seen) * FRAME));
+    b.seen = next;
+  }
 }
 function play() {
+  turn.by ||= new T.Quaternion(); turn.axis ||= new T.Vector3();
+  begun = performance.now(); run();
+}
+function run() {
   cancelAnimationFrame(raf);
-  if (!ball || path.length < 2) { draw(); return; }
-  const t0 = performance.now(), time = path.length * 16;      // half speed
+  const rate = slow ? 1 / 12000 : 1 / 2000, end = Math.max(0, ...balls.map(b => b.from + b.last * FRAME));      // half speed, or a twelfth
   const step = now => {
-    const f = Math.min(Math.max((now - t0) / time, 0), 1) * (path.length - 1), k = Math.min(Math.floor(f), path.length - 2);
-    ball.position.lerpVectors(path[k], path[k + 1], f - k); draw();
-    if (f < path.length - 1) raf = requestAnimationFrame(step);
+    const t = Math.max(now - begun, 0) * rate;
+    gliding(now);
+    for (const b of balls) place(b, t);
+    draw();
+    if (t < end || glide) raf = requestAnimationFrame(step);
   };
   raf = requestAnimationFrame(step);
 }

@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { engine, settings, spots, NECTAR, IN, DEG } from "./helpers.mjs";
-import { hives, frame } from "./reference.mjs";
+import { hives, frame, rattle } from "./reference.mjs";
 
 const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) < tol, `${what}: ${a} against ${b}`);
 
@@ -79,31 +79,61 @@ function entering(c, v, across, out, up) {
 
 test("a gentle drop into the CELL stays in", () => {
   const c = engine.buildCtx(settings());
-  assert.equal(engine.capture(c, entering(c, 2.5, 0, -1, -0.8), 0.5, 0.8).captured, true);
+  assert.equal(engine.capture(c, entering(c, 2.5, 0, -1, -0.8), 0.5).captured, true);
 });
 
 test("a hard, flat shot with a very bouncy ball comes back out", () => {
   const c = engine.buildCtx(settings());
-  assert.equal(engine.capture(c, entering(c, 9, 0, -1, -0.05), 0.9, 0.95).captured, false);
+  assert.equal(engine.capture(c, entering(c, 9, 0, -1, -0.05), 0.95).captured, false);
 });
 
 test("a dead ball never escapes", () => {
   const c = engine.buildCtx(settings());
-  for (const [v, out, up] of [[9, -1, -0.05], [6, -1, 0.3], [4, -0.5, -1]]) assert.equal(engine.capture(c, entering(c, v, 0, out, up), 0, 0.8).captured, true, `${v} m/s`);
+  for (const [v, out, up] of [[9, -1, -0.05], [6, -1, 0.3], [4, -0.5, -1]]) assert.equal(engine.capture(c, entering(c, v, 0, out, up), 0).captured, true, `${v} m/s`);
 });
 
-test("a ball never gains energy inside the CELL", () => {
-  const c = engine.buildCtx(settings()), { trace } = engine.capture(c, entering(c, 7, 0.3, -1, -0.2), 0.6, 0.85, true);
-  const energy = p => p.sp ** 2 / 2 + 9.80665 * p.z;
-  for (const p of trace) assert.ok(energy(p) <= energy(trace[0]) + 1e-6, `rose at ${p.t} s`);
+/* The same ball in both simulators: inside our CELL, spinning at `spin` rad/s around the way across. */
+const both = (c, P, v, across, out, up, spin, e = 0.5, mu = 0.25) => {
+  const b = { ...entering(c, v, across, out, up), wx: spin, wy: 0, wz: 0 };
+  const one = { m: P.ballM / 1000, r: P.ballD / 2 * IN }, T = hives(P).find(t => t.target);
+  return [engine.capture(c, b, e, false, mu).captured, rattle(one, T, [b.x, b.y, b.z], [b.vx, b.vy, b.vz], [spin, 0, 0], e, mu).end === "in"];
+};
+
+test("spinning balls bounce the same way in the second simulator, up to 6000 rpm either way", () => {
+  const P = settings(), c = engine.buildCtx(P);
+  let same = 0, all = 0; const stay = { back: 0, none: 0, top: 0 };
+  for (const v of [4, 5, 6, 7]) for (const up of [-1, -0.6, -0.2, 0.1]) for (const across of [0, 0.15]) for (const spin of [-630, -300, 0, 300, 630]) for (const e of [0.4, 0.6]) {
+    const [a, b] = both(c, P, v, across, -1, up, spin, e);
+    all++; if (a === b) same++; if (a) stay[spin < 0 ? "back" : spin ? "top" : "none"] += spin ? 0.5 : 1;
+  }
+  // A bounce near the rim can go either way on a hair, so not every single one agrees.
+  assert.ok(same / all > 0.95, `${same} of ${all} agree`);
+  assert.ok(stay.top !== stay.back, JSON.stringify(stay));
+});
+
+test("a bounce takes sideways speed from a slipping ball, and gives it spin", () => {
+  const hit = (vx, spin, mu) => { const b = { p: [0, 0, 0.03], v: [vx, 0, -2], w: [0, spin, 0] }; engine.bounce(b, 0, 0, 1, 0.0356, 0.5, mu); return b; };
+  near(hit(3, 0, 0).v[0], 3, 1e-9, "no grip, no change"); near(hit(3, 0, 0).v[2], 1, 1e-9, "half the speed back up");
+  assert.ok(hit(3, 0, 0.25).v[0] < 3 && hit(3, 0, 0.25).w[1] > 0, "slows and starts to roll");
+  assert.ok(hit(3, -400, 0.25).v[0] < hit(3, 0, 0.25).v[0] + 1e-9, "backspin holds it back");
+  assert.ok(hit(3, 400, 0.25).v[0] > 3, "topspin kicks it on");
+  const roll = hit(3, 0, 1); near(roll.v[0] - 0.0356 * roll.w[1], 0, 1e-6, "with plenty of grip it leaves rolling");
+});
+
+test("a ball never gains energy inside the CELL, spinning or not", () => {
+  const c = engine.buildCtx(settings());
+  for (const spin of [0, 500, -500]) {
+    const { trace } = engine.capture(c, { ...entering(c, 7, 0.3, -1, -0.2), wx: spin, wy: 0, wz: 0 }, 0.6, true);
+    for (const p of trace) assert.ok(p.energy <= trace[0].energy + 1e-6, `rose at ${p.t} s`);
+  }
 });
 
 test("stopping a bounce early, once the ball can't climb out, never changes the answer", () => {
   const c = engine.buildCtx(settings());
   let out = 0;
-  for (let v = 3; v <= 10; v += 0.5) for (const up of [-1, -0.4, 0, 0.3]) for (const e of [0.5, 0.75, 0.9]) {
-    const b = entering(c, v, 0.1, -1, up), full = engine.capture(c, b, e, 0.8, true).captured;
-    assert.equal(engine.capture(c, b, e, 0.8).captured, full, `${v} m/s, up ${up}, bounce ${e}`);
+  for (let v = 3; v <= 10; v += 1) for (const up of [-1, -0.4, 0, 0.3]) for (const e of [0.5, 0.75, 0.9]) for (const spin of [0, 200, 600, -200, -600]) {
+    const b = { ...entering(c, v, 0.1, -1, up), wx: -spin, wy: 0.2 * spin, wz: 0 }, full = engine.capture(c, b, e, true).captured;
+    assert.equal(engine.capture(c, b, e).captured, full, `${v} m/s, up ${up}, bounce ${e}, spin ${spin}`);
     if (!full) out++;
   }
   assert.ok(out > 5, "needs some that come out");

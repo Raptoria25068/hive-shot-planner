@@ -1,7 +1,8 @@
 /* Answers the page's questions off its main thread. Every reply carries the id it was asked with. */
 import { IN } from "./season.js";
 import { buildCtx, evalCell, canStand, gridPts, levelOf } from "./solve.js";
-import { spotDetail, insideTrace, biggestError } from "./detail.js";
+import { spotDetail, biggestError } from "./detail.js";
+import { rowOf } from "./tumble.js";
 import { calibrate } from "./fit.js";
 import { ERRORS, PER, WHYS } from "./table.js";
 
@@ -26,7 +27,7 @@ const answer = {
     return out;
   },
   spot: ({ P, x, y }) => spotDetail(ctx(P), x, y),
-  inside: ({ P, x, y }) => insideTrace(ctx(P), x, y),
+  row: ({ P, x, y }) => rowOf(ctx(P), x, y),
   /* Share of the field at each level, and the chance at one spot, for one value of a setting. */
   tryValue({ P, x, y, step }) {
     const c = buildCtx(P), xs = gridPts(P.robotSize, step), at = [0, 0, 0, 0];

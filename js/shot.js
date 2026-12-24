@@ -33,7 +33,7 @@ export function showShot(all) {
   body.push(h("div", { class: "verdict" }, h("b", { class: "num l" + l }, sayChance(Math.max(d.chance, 0))), h("span", {}, "go in"), h("span", { class: "word l" + l }, LEVEL_NAMES[l])));
   if (d.why && l < 1) body.push(h("p", { class: "why" }, longWhy(d.why, d.hit)));
   else if (d.hit && d.hit.chance > 0.02) body.push(h("p", { class: "why" }, `${inTheWay(d.hit.what)} is close. It stops ${sayChance(d.hit.chance)} of shots.`));
-  else if (d.kept < 0.99) body.push(h("p", { class: "why" }, "Some of these bounce back out."));
+  else if (d.kept < 0.99) body.push(h("p", { class: "why" }, state.vals.spinDir === "top" ? "Some bounce back out." : "Some bounce back out. Try topspin."));
   const dial = (name, value, unit) => h("div", {}, h("dt", {}, name), h("dd", {}, can ? value : "–", can && unit ? h("small", {}, unit) : null));
   body.push(h("dl", { class: "dials" }, dial("Hood", can && `${n(d.hood, 1)}°`), dial("Flywheel", can && n(d.rpm), "rpm"), dial("Heading", can && `${n(d.heading, 1)}°`)));
   body.push(h("canvas", { id: "side", role: "img", "aria-label": `Side view of the shot${can ? `, ${n(d.apex)} inches high at the top` : ""}` }));
@@ -48,7 +48,7 @@ export function showShot(all) {
     const cm = prefs.cm, det = h("section", { class: "sect" }, h("button", { type: "button", class: "btn", "aria-expanded": String(more), onclick: () => { more = !more; showShot(spots); } }, more ? "Fewer numbers" : "More numbers"));
     if (more) det.append(h("div", { style: "height:8px" }), pairs([
       ["Robot at", sayPlace(d.x, d.y)], ["Distance to the opening", inches(d.distance, cm)], v.speed || v.rot ? ["Aims ahead by", `${n(d.lead, 1)}°`] : null,
-      ["Ball speed", cm ? `${n(d.speed, 2)} m/s` : `${n(d.speed / 0.3048, 1)} ft/s`], ["Backspin", `${n(d.spin)} rpm`], ["Flight time", `${n(d.time, 2)} s`], ["Top of the arc", inches(d.apex, cm)],
+      ["Ball speed", cm ? `${n(d.speed, 2)} m/s` : `${n(d.speed / 0.3048, 1)} ft/s`], [d.spin < 0 ? "Topspin" : "Backspin", `${n(Math.abs(d.spin))} rpm`], ["Flight time", `${n(d.time, 2)} s`], ["Top of the arc", inches(d.apex, cm)],
       ["Comes in at", `${n(Math.abs(d.entryAngle))}° ${d.entryAngle < 0 ? "up" : "down"}, ${cm ? `${n(d.entrySpeed, 1)} m/s` : `${n(d.entrySpeed / 0.3048, 1)} ft/s`}`],
       ["Each ball slows the wheel", `${n(d.dip)} rpm`], ["Back to speed in", `${n(d.back, 2)} s`],
     ]));

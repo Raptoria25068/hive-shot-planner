@@ -22,6 +22,7 @@ export const BASICS = [
   num("rpmTop", "Top speed", "rpm", null, 500, 12000, 50, "Leave it blank to use 90% of the motor's free speed.", { auto: v => topSpeed(motorOf(v)), when: v => v.rpmMode === "range" }),
   num("rpmAt", "Speed", "rpm", 3000, 300, 12000, 50, "", { when: v => v.rpmMode === "fixed" }),
   num("wheelD", "Wheel size", "in", 4, 2, 6, 0.25, "Across the flywheel."),
+  pick("spinDir", "Spin", "back", [["back", "Backspin"], ["top", "Topspin"]], "Backspin: the flywheel is under the ball. Topspin: it's over the ball, which then drops faster and kicks deeper into the CELL."),
 ];
 
 export const GROUPS = [
@@ -34,7 +35,7 @@ export const GROUPS = [
     num("burstGap", "Time between balls", "s", 0.25, 0, 2, 0.05, "", { needs: v => (v.burstN > 1 ? "" : "Only matters with more than one ball in a row") }),
     num("compression", "Ball squeeze", "in", 0.4, 0, 1.2, 0.05, "How much smaller the gap is than the ball."),
     num("eff", "Speed passed to the ball", "%", 85, 30, 100, 1, "What's left after slip. Test shots work this out for you."),
-    num("topRatio", "Top wheel speed", "%", 0, 0, 100, 5, "For a second wheel in place of a hood. 0 is a plain hood. 100 matches the flywheel, and the ball doesn't spin."),
+    num("topRatio", "Second wheel speed", "%", 0, -50, 100, 5, "For a second wheel in place of a hood. 0 is a plain hood. 100 matches the flywheel, and the ball doesn't spin. Below 0 it turns the other way: more spin, less speed."),
     num("exitFwd", "Shooter ahead of center", "in", 0, -9, 9, 0.5, "From the middle of the robot to where the ball leaves."),
     num("exitLat", "Shooter left of center", "in", 0, -9, 9, 0.5),
     num("robotSize", "Robot size", "in", 18, 10, 18, 0.5, "One side of the square it takes up."),
@@ -62,8 +63,9 @@ export const GROUPS = [
     num("ballD", "Ball size", "in", null, 2, 4.5, 0.05, "Blank uses the real ball: 3.6 in NECTAR, 2.8 in POLLEN.", { auto: v => ballOf(v).ballD, needs: v => (v.ball === "both" ? "Pick one ball to change its size" : "") }),
     num("ballM", "Ball weight", "g", null, 10, 90, 0.5, "Blank uses the real ball: 41.3 g NECTAR, 24.9 g POLLEN.", { auto: v => ballOf(v).ballM, needs: v => (v.ball === "both" ? "Pick one ball to change its weight" : "") }),
     num("cd", "Drag", "", 0.45, 0.1, 1.2, 0.01, "Drag coefficient. 0.45 is what balls with big holes measure in a wind tunnel. Test shots work this out for you."),
-    num("lift", "Backspin lift", "", 0.6, 0, 2, 0.05, "1 is a smooth ball and 0 is none. Test shots work this out for you."),
+    num("lift", "Spin lift", "", 0.6, 0, 2, 0.05, "Backspin holds the ball up and topspin pulls it down. 1 is a smooth ball and 0 is none. Test shots work this out for you."),
     num("cor", "Bounce", "", 0.5, 0, 0.95, 0.05, "Drop a ball from 36 in and measure how high it bounces. Divide that by 36, then take the square root."),
+    num("mu", "Grip", "", 0.25, 0, 1, 0.05, "Friction between the ball and the HIVE, which lets spin change a bounce. Tape two balls together, set them on a CELL's floor and tilt it until they slide: 14° is 0.25 and 22° is 0.4."),
   ] },
   { id: "field", title: "Field", fields: [
     pick("otherRaised", "Other HIVE", "opposite", [["opposite", "Other side up"], ["same", "Same side up"]], "Which of its CELLS is up, next to yours. A shot can hit it."),
@@ -150,4 +152,6 @@ export const PRESETS = {
   "Low, light shooter": { launchH: 10, wheelD: 3, inertia: 2 },
   "Tall, heavy wheel": { launchH: 20, inertia: 12, motors: 2 },
   "Shoot while driving": { speed: 30 },
+  "Heavy backspin": { topRatio: -40 },
+  "Heavy topspin": { spinDir: "top", topRatio: -40 },
 };

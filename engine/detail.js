@@ -21,7 +21,7 @@ function shootOne(c, L, opt = {}, keepPath = true) {
     else {
       const [s, w] = planeCoords(c, t.x, t.y, t.z), sp = Math.hypot(t.vx, t.vy, t.vz), ins = insetsFor(c, [t.vx / sp, t.vy / sp, t.vz / sp]);
       if (!c.edges.every((E, k) => E[0] * s + E[1] * w - E[2] >= ins[k])) end = "rim";
-      else if (!capture(c, t, c.cor, 0.8).captured) end = "out";
+      else if (!capture(c, t, c.cor).captured) end = "out";
     }
   }
   return { end, path: keepPath && Array.from(buf.subarray(0, 3 * (n + 1)), v => Math.round(v / IN * 100) / 100) };
@@ -99,13 +99,6 @@ function refill(c, rpm) {
   let lo = 0, hi = 10;
   for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (c.after(rpm * (1 - c.dip), m, rpm) >= rpm - 1) hi = m; else lo = m; }
   return hi;
-}
-
-/* The inside of the CELL, for the replay: where the ball goes after it crosses the opening. */
-export function insideTrace(c, x, y) {
-  const b = evalCell(c, x * IN, y * IN).best;
-  if (!b || !b.tr.crossed) return null;
-  return capture(c, b.tr, c.cor, 0.8, true).trace.map(p => ({ t: b.tr.t + p.t, x: p.x / IN, y: p.y / IN, z: p.z / IN }));
 }
 
 /* The HIVES and the frame, in inches, for drawing. */

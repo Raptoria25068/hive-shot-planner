@@ -1,5 +1,6 @@
 /* The shot from the side: along the ground toward where the robot aims, and up. The field, the HIVES
    and every path are seen square on, so heights are true. Also runs the replay. */
+import { FRAME } from "../engine/index.js";
 import { $, css, fit } from "./controls.js";
 import { prefs, state } from "./store.js";
 import { FIELDS, valueOf } from "./settings.js";
@@ -48,19 +49,15 @@ export function drawSide() {
 /* ---------- replay ---------- */
 let frame = 0;
 function stop() { cancelAnimationFrame(frame); if (ball) { ball = null; onBall(null); } }
-/* Plays the shot at half speed, then what the ball does inside the CELL. inside: points with times. */
-export function replay(d, inside, radius) {
+/* Plays one ball at half speed, on into the CELL or wherever it bounces to. flight: seconds to the opening. */
+export function replay({ at }, flight, radius) {
   stop();
-  const p = d.path, n = p.length / 3 - 1, flight = d.end === "in" ? d.time : n * 0.008, t0 = performance.now();
-  const pts = Array.from({ length: n + 1 }, (_, i) => ({ t: flight * i / n, x: p[3 * i], y: p[3 * i + 1], z: p[3 * i + 2] })).concat(d.end === "in" && inside ? inside.filter(q => q.t < d.time + 1.2) : []);
-  let k = 0;
+  const last = Math.min(at.length / 6 - 1, Math.round((flight + 1.4) / FRAME)), t0 = performance.now();
   const step = now => {
-    const t = Math.max(0, now - t0) / 2000;
-    while (k < pts.length - 2 && pts[k + 1].t < t) k++;
-    const a = pts[k], b = pts[k + 1], f = Math.min(Math.max((t - a.t) / Math.max(b.t - a.t, 1e-6), 0), 1);
-    ball = { r: radius, x: a.x + f * (b.x - a.x), y: a.y + f * (b.y - a.y), z: a.z + f * (b.z - a.z) };
+    const f = Math.min(Math.max(0, now - t0) / 2000 / FRAME, last), k = Math.min(Math.floor(f), last - 1), go = m => at[6 * k + m] + (f - k) * (at[6 * k + 6 + m] - at[6 * k + m]);
+    ball = { r: radius, x: go(0), y: go(1), z: go(2) };
     onBall(ball); drawSide();
-    if (t < pts.at(-1).t + 0.25) frame = requestAnimationFrame(step); else { stop(); drawSide(); }
+    if (now - t0 < 2000 * (last * FRAME + 0.25)) frame = requestAnimationFrame(step); else { stop(); drawSide(); }
   };
   frame = requestAnimationFrame(step);
 }

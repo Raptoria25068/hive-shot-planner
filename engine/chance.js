@@ -10,6 +10,9 @@ export function tail(z) {
   return z >= 0 ? e : 1 - e;
 }
 
+/* The normal value with a share p of the curve below it. */
+const normalAt = p => { let lo = -6, hi = 6; for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (tail(m) > 1 - p) lo = m; else hi = m; } return (lo + hi) / 2; };
+
 /* Owen's T: chance that a 2-D bell curve lands past distance h and below slope a. 10-point sums for
    slopes up to 1, and its mirror rule for steeper ones. */
 const GX = [0.1488743389816312, 0.4333953941292472, 0.6794095682990244, 0.8650633666889845, 0.9739065285171717];
@@ -228,13 +231,52 @@ export function roughMiss(c, o, s, w) {
   return total / n;
 }
 
-/* Flies the shot with every error off by its amount in `by`, in spreads. */
+const decks = new Map(), UNEVEN = 0.05;      // one spread of bounce and of grip from ball to ball. A guess.
+const PRIMES = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53];
+/* Normal draws for one kind of error, a ball each, from a Halton sequence with its digits shuffled: spread
+   out evenly over every mix of errors, so a few hundred balls count like far more random ones. */
+function deck(k) {
+  if (decks.has(k)) return decks.get(k);
+  const base = PRIMES[k % PRIMES.length], places = Math.ceil(20 / Math.log2(base));
+  let seed = 7919 + 104729 * k;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, shift = (rnd(), rnd());
+  const swaps = Array.from({ length: places }, () => {
+    const q = Array.from({ length: base }, (_, i) => i);
+    for (let i = base - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)), x = q[i]; q[i] = q[j]; q[j] = x; }
+    return q;
+  });
+  const all = Float64Array.from({ length: 400 }, (_, i) => {
+    let n = i, f = 1, u = 0;
+    for (const q of swaps) { f /= base; u += f * q[n % base]; n = Math.floor(n / base); }
+    return normalAt(Math.min(u + f * shift, 1 - 1e-9));
+  });
+  decks.set(k, all);
+  return all;
+}
+/* Balls as they come in at the opening, with every error drawn from its bell curve `wide` times over, and the
+   same every time. Every ball is flown, and each(landing, bounce, grip) is called for the ones that fit,
+   until it returns false. count: at most 400. */
+export function arrivals(c, S, o, count, wide, each) {
+  const w = c.wH, rpm = o.v / c.vPerRpm, shares = c.ballSpeeds(rpm), ways = o.lands.length / shares.length, by = [];
+  for (let i = 0; i < count; i++) {
+    const at = (i * 7) % o.lands.length, l = o.lands[at];
+    for (let k = 0; k < o.errors.length; k++) by[k] = wide * deck(k + 2)[i];
+    const t = flyOff(c, S, o, by, null, { along: (shares[Math.floor(at / ways)] - 1) * o.v, vx: l.vx, vy: l.vy });
+    if (!t.crossed) continue;
+    const [s, h] = planeCoords(c, t.x, t.y, t.z), sp = Math.sqrt(t.vx * t.vx + t.vy * t.vy + t.vz * t.vz), ins = insetsFor(c, [t.vx / sp, t.vy / sp, t.vz / sp]);
+    if (!c.edges.every((E, k) => E[0] * s + E[1] * h - E[2] >= ins[k])) continue;
+    if (each(t, Math.min(Math.max(c.cor + UNEVEN * wide * deck(0)[i], 0), 0.95), Math.max(c.mu + UNEVEN * wide * deck(1)[i], 0)) === false) return;
+  }
+}
+
+/* Flies the shot with every error off by its amount in `by`, in spreads. extra: speed on top of that. */
 const DIRS = o => {
   const ch = Math.cos(o.psi), sh = Math.sin(o.psi), ca = Math.cos(o.alpha), sa = Math.sin(o.alpha);
   return [[ca * ch, ca * sh, sa], [-sa * ch, -sa * sh, ca], [1, 0, 0], [0, 1, 0]];
 };
-function flyOff(c, S, o, by, path) {
+function flyOff(c, S, o, by, path, extra) {
   const L = { ...o.L }, dirs = DIRS(o);
+  if (extra) { L.vx += extra.along * dirs[ALONG][0] + extra.vx; L.vy += extra.along * dirs[ALONG][1] + extra.vy; L.vz += extra.along * dirs[ALONG][2]; }
   let drag = 1, lift = 1, turn = 0, px = 0, py = 0, pz = 0;
   o.errors.forEach((e, i) => {
     for (const [k, a] of e.f) {
@@ -383,10 +425,9 @@ export function betterAim(c, o, sideways, far) {
    One direction is summed exactly and the rest over a fixed set of points, so it changes smoothly. */
 const DEEP = 7;
 const spreadPoints = count => {
-  const value = p => { let lo = -6, hi = 6; for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (tail(m) > p) lo = m; else hi = m; } return (lo + hi) / 2; };
   let root = 1.1;
   for (let i = 0; i < 60; i++) root = (1 + root) ** (1 / (DEEP + 1));
-  return Array.from({ length: count }, (_, i) => Array.from({ length: DEEP }, (_, k) => value((0.5 + (i + 1) / root ** (k + 1)) % 1)));
+  return Array.from({ length: count }, (_, i) => Array.from({ length: DEEP }, (_, k) => -normalAt((0.5 + (i + 1) / root ** (k + 1)) % 1)));
 };
 const fine = spreadPoints(40), coarse = spreadPoints(10);
 export function together(margins, count = margins.length, points = fine) {

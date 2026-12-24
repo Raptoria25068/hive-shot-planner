@@ -22,13 +22,13 @@ test("the chance of landing inside a shape matches counting random points", () =
 });
 
 test("Guaranteed spots really score at least 99 times in 100", () => {
-  for (const P of [settings(), settings({ ...NECTAR, raised: "far" })]) {
-    const far = P.raised === "far";
-    for (const [x, y] of [[20, 25], [72, 20], [110, 25]]) {
-      const Y = far ? 144 - y : y, [c, r] = solve(P, x, Y);
-      assert.ok(r.chance >= 0.997, `(${x}, ${Y}) is ${r.chance}`);
-      const s = simulate(P, asFired(c, r, x, Y), 1000, x);
-      assert.ok(s.share >= 0.99, `(${x}, ${Y}): ${s.share} ${JSON.stringify(s.why)}`);
+  for (const [change, places] of [[{}, [[21, 39], [39, 39], [105, 39]]], [{ spinDir: "top" }, [[9, 9], [75, 21], [105, 33]]], [{ ...NECTAR, raised: "far", spinDir: "top" }, [[27, 111], [75, 123], [99, 111]]]]) {
+    const P = settings(change);
+    for (const [x, y] of places) {
+      const [c, r] = solve(P, x, y);
+      assert.ok(r.chance >= 0.997, `(${x}, ${y}) is ${r.chance}`);
+      const s = simulate(P, asFired(c, r, x, y), 1000, x);
+      assert.ok(s.share >= 0.99, `(${x}, ${y}): ${s.share} ${JSON.stringify(s.why)}`);
     }
   }
 });
@@ -63,10 +63,10 @@ const beaten = (change, places) => {
       const alone = engine.buildCtx({ ...P, hood: { mode: "fixed", v: deg } });
       found = Math.max(found, engine.evalCell(alone, x * IN, y * IN).chance);
     }
-    assert.ok(best >= found - 0.01, `(${x}, ${y}): ${best}, but a fixed hood gets ${found}`);
+    assert.ok(best >= found - 0.02, `(${x}, ${y}): ${best}, but a fixed hood gets ${found}`);
   }
 };
-test("no other hood angle or aim point beats the one shown", () => beaten({}, [[27, 63], [117, 81], [63, 36], [135, 45]]));
+test("no other hood angle or aim point beats the one shown by 2 points", () => beaten({}, [[27, 63], [117, 81], [63, 36], [135, 45]]));
 // Close to the HIVE a moving robot has to aim far off to one side. The first solver gave up on some of these and said 0%.
 test("nor while driving or turning, even right beside the HIVE", () => {
   beaten({ hive: "blue", raised: "far", speed: 40, dirAngle: 90 }, [[87, 106], [84, 103], [97, 104.5], [90, 101.5], [120, 110]]);

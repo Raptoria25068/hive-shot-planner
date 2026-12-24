@@ -1,4 +1,4 @@
-/* The ball in the air: gravity, drag and backspin lift, in 8 ms midpoint steps (within 0.01 in of a
+/* The ball in the air: gravity, drag and lift from its spin, in 8 ms midpoint steps (within 0.01 in of a
    0.5 ms fourth-order run). SI units. */
 import { GRAV } from "./season.js";
 
@@ -58,7 +58,7 @@ export function fly(c, L, stop, { drag = 1, lift = 1, D = 0, dhx = 0, dhy = 0, p
       const fN = (nx - M[0]) * N[0] + (ny - M[1]) * N[1] + (nz - M[2]) * N[2];
       if (fPrev > 0 && fN <= 0) {
         const f = fPrev / (fPrev - fN);
-        const o = { crossed: true, n: i, x: x + f * (nx - x), y: y + f * (ny - y), z: z + f * (nz - z), vx: vx + f * (nvx - vx), vy: vy + f * (nvy - vy), vz: vz + f * (nvz - vz), t: t + f * dt, apex };
+        const o = { crossed: true, n: i, x: x + f * (nx - x), y: y + f * (ny - y), z: z + f * (nz - z), vx: vx + f * (nvx - vx), vy: vy + f * (nvy - vy), vz: vz + f * (nvz - vz), wx, wy, wz, t: t + f * dt, apex };
         if (path) { path[3 * i] = o.x; path[3 * i + 1] = o.y; path[3 * i + 2] = o.z; }
         return o;
       }

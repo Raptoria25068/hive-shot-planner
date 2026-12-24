@@ -72,10 +72,15 @@ const stands = maps => { const c = buildCtx(Object.values(maps)[0].P); return (x
 async function doReplay() {
   const d = shownSpot();
   if (!d?.path) return;
-  const P = engineSettings(state.vals)[shownBall()], inside = d.end === "in" ? await askScout({ type: "inside", P, x: d.x, y: d.y }) : null;
-  replay(d, inside, P.ballD / 2);
+  const P = engineSettings(state.vals)[shownBall()];
+  replay((await fired(d)).balls[0], d.time, P.ballD / 2);
 }
-async function open3d() { const m = await import("./view3d.js"); m.open3d($("view3d"), shape.now, shownSpot()); }
+/* Every ball in the row, from the shooter to where it comes to rest. */
+const fired = d => askScout({ type: "row", P: engineSettings(state.vals)[shownBall()], x: d.x, y: d.y });
+async function open3d() {
+  const d = shownSpot(), [m, row] = await Promise.all([import("./view3d.js"), d?.path ? fired(d) : null]);
+  m.open3d($("view3d"), shape.now, d, row);
+}
 async function share() {
   const link = shareLink();
   try { await navigator.clipboard.writeText(link); toast("Link copied. It opens with these settings and this spot."); }

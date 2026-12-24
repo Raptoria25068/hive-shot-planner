@@ -8,7 +8,7 @@ import { change, prefs, state } from "./store.js";
 
 const COL = { hood: { label: "Hood", unit: "°", def: 45, lo: 0, hi: 90, step: 1 }, rpm: { label: "Flywheel", unit: "rpm", def: 3000, lo: 100, hi: 12000, step: 50 },
   dist: { label: "Wall distance", unit: "in", def: 60, lo: 1, hi: 400, step: 1, empty: true }, measured: { label: "Measured", unit: "in", def: 0, lo: 0.1, hi: 600, step: 0.5, empty: true, ghost: "" } };
-const KEYS = [["eff", "Speed passed to the ball", "%", 1], ["cd", "Drag", "", 2], ["lift", "Backspin lift", "", 2], ["hoodOffset", "Hood angle reading", "°", 1]];
+const KEYS = [["eff", "Speed passed to the ball", "%", 1], ["cd", "Drag", "", 2], ["lift", "Spin lift", "", 2], ["hoodOffset", "Hood angle reading", "°", 1]];
 let host = null, fitKeys = KEYS.map(k => k[0]), result = null, arcs = null;
 const P = () => Object.values(engineSettings(state.vals))[0];
 const usable = s => s.measured > 0 && s.rpm > 0 && (s.kind === "floor" || s.dist > 0);

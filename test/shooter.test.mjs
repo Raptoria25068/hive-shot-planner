@@ -7,7 +7,7 @@ import { throughHood } from "./reference.mjs";
 const RPM = Math.PI / 30;
 
 test("a ball slows the wheel as much as in a simulation of it rolling through", () => {
-  for (const [inertia, topRatio] of [[1, 0], [4, 0], [12, 0], [4, 0.5]]) {
+  for (const [inertia, topRatio] of [[1, 0], [4, 0], [12, 0], [4, 0.5], [4, -0.4]]) {
     // No squeeze loss and full grip, so both models describe the same thing.
     const c = engine.buildCtx(settings({ ...NECTAR, inertia, topRatio, eff: 100, compression: 1e-6, gripOnset: 1e-9 }));
     const omega = 3000 * RPM, sim = throughHood({ m: c.m, r: c.r, R: c.Rc, I: c.I, omega, top: topRatio });
@@ -21,6 +21,15 @@ test("with a fixed hood the ball leaves at half the wheel's surface speed, with 
   const c = engine.buildCtx(settings({ eff: 100, inertia: 1e6, compression: 1e-6, gripOnset: 1e-9 }));
   assert.ok(Math.abs(c.vPerRpm * 3000 - 3000 * RPM * 2 * IN / 2) < 1e-3);
   assert.ok(Math.abs(c.roll - 1) < 1e-9);
+});
+
+test("a second wheel turning backward spins the ball as much as in the simulation, and topspin is the same the other way", () => {
+  for (const topRatio of [0.5, 0, -0.2, -0.4]) {
+    const P = { topRatio, eff: 100, inertia: 1e6, compression: 1e-6, gripOnset: 1e-9 }, c = engine.buildCtx(settings(P)), sim = throughHood({ m: c.m, r: c.r, R: c.Rc, I: c.I, omega: 3000 * RPM, top: topRatio });
+    const spin = c.roll / c.re * sim.v;
+    assert.ok(Math.abs(spin - sim.spin) < 0.01 * Math.abs(sim.spin), `top ${topRatio}: ${spin} rad/s against ${sim.spin}`);
+    assert.equal(engine.buildCtx(settings({ ...P, spinDir: "top" })).roll, -c.roll);
+  }
 });
 
 test("the wheel recovers as fast as its motor's torque allows", () => {
@@ -53,7 +62,7 @@ test("a heavier ball takes more from the wheel and leaves a little slower", () =
 });
 
 test("a light wheel that recovers slowly loses balls later in the row; a heavy, quick one doesn't", () => {
-  const later = change => { const c = engine.buildCtx(settings({ ...NECTAR, burstN: 4, ...change })), r = engine.evalCell(c, 100 * IN, 20 * IN); return r.best.each; };
+  const later = change => { const c = engine.buildCtx(settings({ ...NECTAR, spinDir: "top", burstN: 4, ...change })), r = engine.evalCell(c, 100 * IN, 20 * IN); return r.best.each; };
   const heavy = later({ inertia: 25, motors: 2, burstGap: 0.4 }), light = later({ inertia: 1, burstGap: 0.1 });
   assert.ok(Math.min(...heavy) > 0.99, `heavy ${heavy}`);
   assert.ok(Math.min(...light) < Math.max(...light) - 0.1, `light ${light}`);

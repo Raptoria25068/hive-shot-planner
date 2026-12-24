@@ -35,6 +35,13 @@ test("every value that can be set works in the engine", () => {
     assert.ok(chance >= 0 && chance <= 1, `${f.k} ${x}: ${chance}`);
   }
 });
+test("spin goes either way, and as hard as the second wheel makes it", () => {
+  const roll = change => buildCtx(S.engineSettings({ ...S.defaults(), ...change }).pollen).roll;
+  assert.ok(roll({}) > 0 && roll({ spinDir: "top" }) < 0);
+  assert.ok(roll({ topRatio: -40 }) > 2 * roll({}) && roll({ topRatio: -40, spinDir: "top" }) < 2 * roll({ spinDir: "top" }));
+  assert.deepEqual(S.cleanAll({ topRatio: -80, mu: 3, spinDir: "side" }), { topRatio: -50, mu: 1, spinDir: "back" });
+});
+
 test("the lowest and highest hood angles work either way round", () => {
   assert.deepEqual(S.engineSettings({ ...S.defaults(), hoodLo: 70, hoodHi: 40 }).pollen.hood, { mode: "range", lo: 40, hi: 70 });
 });

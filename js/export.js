@@ -1,5 +1,5 @@
 /* Tables for robot code, from the finished map: CSV, JSON, and a Java class that looks up any spot. */
-import { AT, PER, WHYS } from "../engine/index.js";
+import { AT, buildCtx, chanceOf, IN, PER, WHYS } from "../engine/index.js";
 import { LEVEL_NAMES, levelOf } from "./layers.js";
 
 /* map: one ball's { xs, n, data, P }. stands(x, y): whether a robot fits there. */
@@ -32,8 +32,24 @@ export function toJson(map, stands, settings, ball) {
   }, null, 1);
 }
 export const javaName = (map, ball) => `HiveShots${map.P.hive === "red" ? "Red" : "Blue"}${map.P.raised === "far" ? "Far" : "Audience"}${ball === "nectar" ? "Nectar" : "Pollen"}`;
+/* The Java class blends the four spots around the robot. Where their hood angles differ, the blend is a shot
+   nobody has checked, and it can bounce out more than any of the four. So this tries it from the middle.
+   Returns how much lower than the four it scores, as rows of numbers: 0 nearly everywhere. */
+function blendLoss({ xs, n, P, rows, aim }) {
+  const c = buildCtx(P), at = new Map(rows.map(r => [r.j * n + r.i, r])), loss = Array.from({ length: n - 1 }, () => Array(n - 1).fill("0"));
+  for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
+    const four = [0, 1, n, n + 1].map(k => at.get(j * n + i + k));
+    if (!four.every(r => r && Number.isFinite(r.score))) continue;
+    const hoods = four.map(r => r.hood), mean = k => four.reduce((s, r) => s + r[k], 0) / 4;
+    if (Math.max(...hoods) - Math.min(...hoods) < 0.7) continue;
+    const x = (xs[i] + xs[i + 1]) / 2, y = (xs[j] + xs[j + 1]) / 2;
+    const less = mean("score") - chanceOf(c, x * IN, y * IN, mean("hood"), mean("rpm"), Math.atan2(aim[1] - y, aim[0] - x) * 180 / Math.PI + mean("lead"));
+    if (less > 0.02) loss[j][i] = less.toFixed(3);
+  }
+  return "{\n" + loss.map(q => "    {" + q.join(", ") + "}").join(",\n") + "\n  }";
+}
 export function toJava(map, stands, ball) {
-  const { xs, n, P, rows, aim } = table(map, stands), name = javaName(map, ball);
+  const all = table(map, stands), { xs, n, P, rows, aim } = all, name = javaName(map, ball);
   const grid = (k, d) => { const g = Array.from({ length: n }, () => Array(n).fill("NaN")); for (const r of rows) if (Number.isFinite(r[k])) g[r.j][r.i] = r[k].toFixed(d); return "{\n" + g.map(q => "    {" + q.join(", ") + "}").join(",\n") + "\n  }"; };
   return `/**
  * Hood, flywheel and heading for shots into the ${P.hive} HIVE with its ${SIDE[P.raised]} CELL up, shooting ${ball.toUpperCase()}.
@@ -62,7 +78,14 @@ public final class ${name} {
   }
 
   /** Share of shots that should go in, 0 to 1. */
-  public static double chance(double x, double y) { return look(Chance.TABLE, x, y); }
+  public static double chance(double x, double y) {
+    double u = (x - FIRST) / STEP, v = (y - FIRST) / STEP, all = look(Chance.TABLE, x, y);
+    int i = (int) Math.floor(u), j = (int) Math.floor(v);
+    if (i < 0 || j < 0 || i >= Loss.TABLE.length || j >= Loss.TABLE.length) return all;
+    // Between spots with different hood angles, the shot in the middle can do worse than theirs.
+    double side = Math.max(Math.abs(2 * (u - i) - 1), Math.abs(2 * (v - j) - 1));
+    return Math.max(0, all - Loss.TABLE[j][i] * (1 - side * side * side));
+  }
 
   /** Reads a table between its points. */
   private static double look(double[][] table, double x, double y) {
@@ -87,6 +110,9 @@ public final class ${name} {
   private static final class Lead { static final double[][] TABLE = ${grid("lead", 2)}; }
 
   private static final class Chance { static final double[][] TABLE = ${grid("score", 3)}; }
+
+  // How much lower the chance is in the middle of four spots than their average.
+  private static final class Loss { static final double[][] TABLE = ${blendLoss(all)}; }
 }
 `;
 }

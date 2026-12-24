@@ -3,12 +3,11 @@ import { IN, DEG, GRAV, FIELD, KEEP_OUTS, MAX_BALLS } from "./season.js";
 import { shooter, topSpeed } from "./shooter.js";
 import { launch, fly, STEP, MAX_POINTS } from "./flight.js";
 import { buildHives, capture } from "./hive.js";
-import { planeCoords, insetsFor, spread, landings, roughMiss, clearAndIn, hitChance, betterAim } from "./chance.js";
+import { planeCoords, insetsFor, spread, landings, roughMiss, clearAndIn, hitChance, betterAim, arrivals } from "./chance.js";
 
 export { topSpeed };
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const RHO = 1.2;                         // kg/m³
-const KEEP_ALONG = 0.8;                  // speed a ball keeps along a panel it hits
 
 /* What each chance is called. */
 export const LEVELS = [["guaranteed", 0.997], ["likely", 0.7], ["possible", 0.2]];
@@ -22,7 +21,8 @@ export function ballCtx(P) {
   c.kd = k * P.cd; c.km = k * P.lift;
   Object.assign(c, shooter(P, c.r, c.m));
   // Faster also means more spin, which lifts a little more: share more lift per share more speed.
-  c.spinLift = c.roll > 0 ? (c.re / (c.r * c.roll)) / (2 + c.re / (c.r * c.roll)) : 0;
+  const slow = c.re / (c.r * Math.abs(c.roll));
+  c.spinLift = c.roll ? slow / (2 + slow) : 0;
   c.h = P.launchH * IN; c.fwd = P.exitFwd * IN; c.lat = P.exitLat * IN;
   return c;
 }
@@ -37,7 +37,7 @@ export function buildCtx(P) {
   c.rpmFixed = c.rpm[1] - c.rpm[0] < 1;
   c.balls = clamp(Math.round(P.burstN || 1), 1, MAX_BALLS);
   c.gap = Math.max(P.burstGap || 0, 0);
-  c.cor = clamp(P.cor, 0, 0.95);
+  c.cor = clamp(P.cor, 0, 0.95); c.mu = Math.max(P.mu, 0);
   // The ± settings cover 19 shots in 20: two spreads.
   c.err = {
     hood: P.eHood * DEG / 2, head: P.eHead * DEG / 2, rpm: P.eRpm / 2, spd: P.eSpd / 200, pos: P.ePos * IN / 2, field: P.eField * IN / 2,
@@ -240,7 +240,7 @@ function finish(c, S, o, kept) {
   hitChance(c, S, o);
   o.through = 1;
   o.balls = o.hit > 0.99 ? o.lands.map(() => 1 - o.hit) : clearAndIn(c, S, o);
-  o.kept = kept ?? (Math.max(...o.balls) < 0.01 ? 1 : staysIn(c, o));
+  o.kept = kept ?? (Math.max(...o.balls) < 0.01 ? 1 : staysIn(c, S, o));
   return tally(c, o);
 }
 function tally(c, o) {
@@ -251,17 +251,18 @@ function tally(c, o) {
   return o;
 }
 
-/* Share of seven tries that stay in the CELL: dead on, landing a bit to each side, and a bit more or
-   less bouncy. */
-function staysIn(c, o) {
-  const base = capture(c, o.tr, c.cor, KEEP_ALONG);
-  const w = c.wH, a = 1.5 * Math.sqrt(o.c11), b = 1.5 * Math.sqrt(o.c22);
-  const from = (s, h, e) => {
-    const ds = clamp(s, Math.min(0, -c.W / 2 + o.ins[2] - o.s), Math.max(0, c.W / 2 - o.ins[1] - o.s));
-    const roof = c.Hp - o.ins[3] / c.kr - Math.abs(o.s + ds) * (c.Hp - c.Hs) / (c.W / 2), dh = clamp(h, Math.min(0, o.ins[0] - o.w), Math.max(0, roof - o.w));
-    return capture(c, { ...o.tr, x: o.tr.x + ds, y: o.tr.y + dh * w[1], z: o.tr.z + dh * w[2] }, e, KEEP_ALONG).captured ? 1 : 0;
-  };
-  return ((base.captured ? 1 : 0) + from(a, 0, c.cor) + from(-a, 0, c.cor) + from(0, b, c.cor) + from(0, -b, c.cor) + from(0, 0, Math.max(c.cor - 0.1, 0)) + from(0, 0, Math.min(c.cor + 0.1, 0.95))) / 7;
+/* Share of the balls through the opening that stay in the CELL. While searching (SOME), a few with errors
+   twice as big are enough: if plenty land and none come back out, all of them stay. For the answer they're
+   always counted, so a Guaranteed spot has had MANY balls stay in. Fewer do where most miss anyway. */
+const FEW = 24, SOME = 32, SURE = 100, MANY = 300, ENOUGH = 80;
+function staysIn(c, S, o, count = SOME) {
+  let n = 0, stay = 0, safe = count === SOME && capture(c, o.tr, c.cor).captured;
+  if (safe) arrivals(c, S, o, FEW, 2, (t, e, mu) => { n++; return safe = capture(c, t, e, false, mu).captured; });
+  if (safe && n >= FEW / 2) return 1;
+  const plenty = o.through > 0.9 ? MANY : ENOUGH;
+  n = 0;
+  arrivals(c, S, o, count, 1, (t, e, mu) => { n++; if (capture(c, t, e, false, mu).captured) stay++; return n < plenty || stay < n; });
+  return n ? stay / n : 1;
 }
 
 /* The smallest gain worth another flight: less when only a few balls miss. */
@@ -386,12 +387,34 @@ export function evalCell(c, cx, cy, anywhere = false) {
     }
   }
   if (!best) { res.why = WHY[why] || "slow"; return res; }
-  if (best.kept === 1 && best.chance > 0.01) { best.kept = staysIn(c, best); tally(c, best); }
+  // The winner may only have been lucky with the few balls tried, so count again with more. Where balls
+  // come back out, an angle beside it may keep more of them in.
+  const recount = (o, count) => { o.kept = staysIn(c, S, o, count); return tally(c, o); };
+  if (best.chance > 0.01) recount(best, SURE);
+  for (const turn of best.chance > 0.05 && 1 - best.kept > 0.002 && !c.hoodFixed && !c.rpmFixed ? [3, -3, 1.5, -1.5] : []) {
+    for (let k = 0; k < 3; k++) {
+      const deg = clamp(best.deg + turn, ...c.hood), o = Math.abs(deg - best.deg) > 0.5 && shoot(deg, [best.s, best.w], best.ratio, 1);
+      if (!o || o.missAll >= best.missAll || recount(o, SURE).missAll >= best.missAll) break;
+      best = o;
+    }
+  }
+  if (best.chance > 0.01) recount(best, MANY);
   res.best = best; res.chance = best.chance;
   if (best.chance < 0.2) {
     res.why = best.dn > -0.35 && best.through < 0.2 && best.hit < 0.5 ? "edge" : best.hit > 0.5 && best.hit >= 1 - best.through ? "blocked" : best.kept < 0.5 ? "bounce" : c.rpmFixed || c.hoodFixed ? "fixed" : "spread";
   }
   return res;
+}
+
+/* The chance of one given shot from a spot: x and y in meters, the rest as the page shows them. */
+export function chanceOf(c, x, y, hood, rpm, heading) {
+  const S = robotAt(c, x, y);
+  c.dt = STEP;
+  const o = tryShot(c, S, hood * DEG, { v: rpm * c.vPerRpm, psi: heading * DEG }, "all");
+  if (o.why) return 0;
+  finish(c, S, o, 1);
+  if (o.chance > 0.01) { o.kept = staysIn(c, S, o, MANY); tally(c, o); }
+  return o.chance;
 }
 
 export function gridPts(size, res) {
