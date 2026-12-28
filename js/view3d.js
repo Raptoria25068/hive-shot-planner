@@ -1,7 +1,7 @@
 /* The shot in 3D, with every ball in the row bouncing until it settles. three.js loads the first time
    this opens. Inches, z up. */
 import { h, iconButton, button } from "./controls.js";
-import { FRAME, KEEP_OUTS } from "../engine/index.js";
+import { FRAME, KEEP_OUTS, robotTop } from "../engine/index.js";
 import { prefs, state } from "./store.js";
 import { FIELDS, valueOf } from "./settings.js";
 
@@ -91,19 +91,21 @@ function build(geom, d, row) {
   for (const [x, y, w, t] of [[72, 0, 144, 0.5], [72, 144, 144, 0.5], [0, 72, 0.5, 144], [144, 72, 0.5, 144]]) add(new T.BoxGeometry(w, t, 12), wall, x, y, 6);
   for (const [x, y] of KEEP_OUTS.slice(2)) add(new T.CylinderGeometry(3.4, 3.4, 4, 6), paint(0xb08a3e), x, y, 2).rotation.x = Math.PI / 2;
   for (const c of geom.cells) {
-    const color = c.hive === "red" ? red : blue, g = new T.BufferGeometry(), idx = [0, 1, 2, 0, 2, 3, 0, 3, 4];
+    const color = c.hive === "red" ? red : blue, g = new T.BufferGeometry(), idx = [0, 1, 2, 0, 2, 3, 0, 3, 4], all = [...c.inner, ...c.outer], mid = [0, 1, 2].map(m => all.reduce((t, q) => t + q[m], 0) / all.length);
     for (let k = 0; k < 5; k++) { const m = (k + 1) % 5; idx.push(k, m, m + 5, k, m + 5, k + 5); }
-    g.setAttribute("position", new T.Float32BufferAttribute([...c.inner, ...c.outer].flat(), 3)); g.setIndex(idx); g.computeVertexNormals();
-    add(g, paint(color, c.target ? 0.38 : 0.2, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+    // Placed by its middle, so the nearer CELL is painted over the farther one.
+    g.setAttribute("position", new T.Float32BufferAttribute(all.flatMap(q => q.map((v, m) => v - mid[m])), 3)); g.setIndex(idx); g.computeVertexNormals();
+    add(g, paint(color, c.target ? 0.38 : 0.75, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }), ...mid).renderOrder = 1;
     const rim = paint(color);
     for (const f of [c.outer, c.inner]) f.forEach((p, k) => tube(p, f[(k + 1) % 5], c.target && f === c.outer ? 0.5 : 0.25, rim));
   }
   const steel = paint(dark ? 0x64748b : 0x94a3b8);
   for (const b of geom.bars) tube(b.slice(0, 3), b.slice(3, 6), b[6], steel);
   for (const x of [49.5, 94.5]) tube([x, 52.5, 1], [x, 91.5, 1], 1, steel);
-  const s = valueOf(FIELDS.robotSize, v), t = Math.max(4, Math.min(valueOf(FIELDS.launchH, v) - 1, 18)), bot = add(new T.BoxGeometry(s, s, t - 1.5), paint(0x3b82f6, 0.45), state.spot.x, state.spot.y, t / 2 + 0.75);
-  bot.rotation.z = (d?.heading ?? 90) * Math.PI / 180;
-  const trace = (p, r, material) => { const pts = []; for (let i = 0; i < p.length; i += 3) pts.push(point(p.slice(i, i + 3))); if (pts.length > 1) add(new T.TubeGeometry(new T.CatmullRomCurve3(pts), pts.length, r, 6), material); return pts; };
+  const s = valueOf(FIELDS.robotSize, v), t = robotTop(valueOf(FIELDS.launchH, v)), bot = add(new T.BoxGeometry(s, s, t - 1.5), paint(0x3b82f6, 0.45), state.spot.x, state.spot.y, t / 2 + 0.75);
+  bot.rotation.z = (d?.heading ?? 90) * Math.PI / 180; bot.renderOrder = 1;
+  // Shots are painted before the CELLS and keep their depth, so a CELL covers only the ones behind it.
+  const trace = (p, r, material) => { material.depthWrite = true; const pts = []; for (let i = 0; i < p.length; i += 3) pts.push(point(p.slice(i, i + 3))); if (pts.length > 1) add(new T.TubeGeometry(new T.CatmullRomCurve3(pts), pts.length, r, 6), material); return pts; };
   for (const q of d?.twenty || []) trace(q.path, 0.12, paint(q.end === "in" ? (dark ? 0xf8fafc : 0x334155) : 0xf87171, 0.4));
   balls = [];
   if (d?.path) {

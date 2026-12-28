@@ -1,9 +1,9 @@
 /* Every ball of a row, from the shooter until they settle, for watching. Flights and bounces follow the
    chance's own rules. What it adds: balls knock into each other in the CELL, and a miss carries on off
-   the HIVES, the frame, the walls and the tiles. */
-import { IN, FIELD, GRAV } from "./season.js";
+   the HIVES, the frame, the robot, the walls and the tiles. */
+import { IN, FIELD, GRAV, robotTop } from "./season.js";
 import { launch, fly, STEP, MAX_POINTS } from "./flight.js";
-import { bounce, toCell, fromCell, insidePanels, offSolids, closestPass } from "./hive.js";
+import { bounce, toCell, fromCell, insidePanels, offSolids, offRobot, firstTouch } from "./hive.js";
 import { planeCoords, insetsFor } from "./chance.js";
 import { evalCell } from "./solve.js";
 
@@ -14,8 +14,8 @@ const TAIL = 2.5, WALL = 12 * IN;     // seconds watched after the last ball get
 /* One flight up to where it goes in or hits something: { path, n, t, b, clean }. */
 function flight(c, L) {
   const path = new Float64Array(3 * MAX_POINTS), tr = fly(c, L, "mouth", { path });
-  let n = tr.n, hit = false;
-  for (const [, solid] of c.solids) { const at = closestPass(c, solid, path, tr.n); if (at && at.gap < 0 && at.at < n) { n = at.at; hit = true; } }
+  const touch = firstTouch(c, path, tr.n), hit = touch !== null;
+  let n = hit ? Math.floor(touch) : tr.n;
   if (!hit && tr.crossed) {
     const [s, h] = planeCoords(c, tr.x, tr.y, tr.z), v = [tr.vx, tr.vy, tr.vz], sp = Math.hypot(...v), ins = insetsFor(c, v.map(x => x / sp));
     if (c.edges.every((E, k) => E[0] * s + E[1] * h - E[2] >= ins[k])) return { path, n, t: tr.t, clean: true, b: { p: [tr.x, tr.y, tr.z], v, w: [L.wx, L.wy, L.wz] } };
@@ -34,10 +34,11 @@ function knock(a, b, r, e) {
 }
 
 /* A step outside the CELL. Returns whether the ball just went in. */
-function outside(c, b, e) {
+function outside(c, b, e, bot) {
   const q = c.tq, r = c.r, F = FIELD * IN, { p, v } = b, deep = () => toCell(c, b).p[1] - q.a2, was = deep(), drag = c.kd * Math.hypot(...v);
   for (let k = 0; k < 3; k++) { v[k] -= (drag * v[k] + (k === 2 ? GRAV : 0)) * DT; p[k] += v[k] * DT; }
   offSolids(c, b, e);
+  if (bot) offRobot(c, b, e, bot);
   if (p[2] < r) { p[2] = r; bounce(b, 0, 0, 1, r, e, c.mu); }
   if (p[2] < WALL) for (const k of [0, 1]) for (const [side, n] of [[r - p[k], 1], [p[k] - F + r, -1]]) if (side > 0 && side < 2 * r) { p[k] += n * side; bounce(b, k ? 0 : n, k ? n : 0, 0, r, e, c.mu); }
   if (was <= 0 || deep() > 0) return false;
@@ -45,9 +46,9 @@ function outside(c, b, e) {
   return c.edges.every(([ns, nw, d]) => ns * s + nw * h > d);
 }
 
-/* balls: launches, `gap` seconds apart. Returns { balls: [{ from, end, at }] }, where `at` holds
+/* balls: launches, `gap` seconds apart. bot: the robot, if it's in the way. Returns { balls: [{ from, end, at }] }, where `at` holds
    x, y, z in inches and the spin around each in radians a second, for every FRAME since its launch. */
-export function tumble(c, launches, gap = c.gap) {
+export function tumble(c, launches, gap = c.gap, bot = null) {
   const all = launches.map((L, i) => ({ start: i * gap, f: flight(c, L), at: [], state: "flying", b: null }));
   const q = c.tq, e = c.cor, ga = -GRAV * q.u[2], gh = -GRAV * q.w[2], stop = Math.max(...all.map(a => a.start + a.f.t)) + TAIL, steps = Math.round(stop / DT);
   let calm = 0;
@@ -59,7 +60,7 @@ export function tumble(c, launches, gap = c.gap) {
       } else if (a.state === "in") {
         const { p, v } = a.b;
         v[1] += ga * DT; v[2] += gh * DT; p[0] += v[0] * DT; p[1] += v[1] * DT; p[2] += v[2] * DT;
-      } else if (a.state === "out" && outside(c, a.b, e)) { a.state = "in"; a.b = toCell(c, a.b); }
+      } else if (a.state === "out" && outside(c, a.b, e, bot)) { a.state = "in"; a.b = toCell(c, a.b); }
     }
     const inside = all.filter(a => a.state === "in");
     inside.forEach((a, k) => { for (const o of inside.slice(k + 1)) knock(a.b, o.b, c.r, e); });
@@ -89,5 +90,6 @@ export function tumble(c, launches, gap = c.gap) {
 export function rowOf(c, x, y) {
   const r = evalCell(c, x * IN, y * IN), b = r.best;
   if (!b) return null;
-  return tumble(c, c.ballSpeeds(b.v / c.vPerRpm).map(share => launch(c, r.S, b.alpha, b.v * share, b.psi, c.lead)));
+  const bot = { x: r.S.cx, y: r.S.cy, turn: b.psi, half: c.half, top: robotTop(c.P.launchH) * IN };
+  return tumble(c, c.ballSpeeds(b.v / c.vPerRpm).map(share => launch(c, r.S, b.alpha, b.v * share, b.psi, c.lead)), c.gap, bot);
 }

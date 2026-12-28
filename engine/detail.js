@@ -1,7 +1,7 @@
 /* Everything the page shows about one spot, in inches, degrees and rpm. */
 import { IN, DEG } from "./season.js";
 import { launch, fly, MAX_POINTS } from "./flight.js";
-import { closestPass, capture } from "./hive.js";
+import { closestPass, firstTouch, capture } from "./hive.js";
 import { planeCoords, insetsFor } from "./chance.js";
 import { evalCell } from "./solve.js";
 
@@ -11,11 +11,8 @@ const deg360 = r => ((r / DEG) % 360 + 360) % 360;
 const scratch = new Float64Array(3 * MAX_POINTS);
 function shootOne(c, L, opt = {}, keepPath = true) {
   const buf = scratch, t = fly(c, L, "mouth", { ...opt, path: buf });
-  let end = "in", n = t.n;
-  for (const [, solid] of c.solids) {
-    const at = closestPass(c, solid, buf, t.n);
-    if (at && at.gap < 0 && at.at < n) { end = "blocked"; n = at.at + 1; }
-  }
+  const blocked = c.solids.some(([, solid]) => closestPass(c, solid, buf, t.n)?.gap < 0);
+  let end = blocked ? "blocked" : "in";
   if (end === "in") {
     if (!t.crossed) end = "short";
     else {
@@ -24,7 +21,11 @@ function shootOne(c, L, opt = {}, keepPath = true) {
       else if (!capture(c, t, c.cor).captured) end = "out";
     }
   }
-  return { end, path: keepPath && Array.from(buf.subarray(0, 3 * (n + 1)), v => Math.round(v / IN * 100) / 100) };
+  if (!keepPath) return { end };
+  // A shot that hits something ends where it touches it.
+  const stop = blocked ? firstTouch(c, buf, t.n) : t.n, n = Math.floor(stop), path = Array.from(buf.subarray(0, 3 * (n + 1)));
+  if (stop > n) for (let k = 0; k < 3; k++) path.push(buf[3 * n + k] + (stop - n) * (buf[3 * n + 3 + k] - buf[3 * n + k]));
+  return { end, path: path.map(v => Math.round(v / IN * 100) / 100) };
 }
 
 /* The hood, speed and heading that still score with everything else dead on, found by flying them. */

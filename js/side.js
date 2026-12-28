@@ -1,6 +1,6 @@
 /* The shot from the side: along the ground toward where the robot aims, and up. The field, the HIVES
    and every path are seen square on, so heights are true. Also runs the replay. */
-import { FRAME } from "../engine/index.js";
+import { FRAME, robotTop } from "../engine/index.js";
 import { $, css, fit } from "./controls.js";
 import { prefs, state } from "./store.js";
 import { FIELDS, valueOf } from "./settings.js";
@@ -39,7 +39,7 @@ export function drawSide() {
     g.globalAlpha = 1;
   }
   g.fillStyle = dark ? "rgb(59 130 246 / .35)" : "rgb(37 99 235 / .25)"; g.strokeStyle = "#3b82f6"; g.lineWidth = 1.5;
-  const tall = Math.max(4, Math.min(h - 1, 18)); g.beginPath(); g.rect(X(-size / 2), Y(tall), size * s, (tall - 1.5) * s); g.fill(); g.stroke();
+  const tall = robotTop(h); g.beginPath(); g.rect(X(-size / 2), Y(tall), size * s, (tall - 1.5) * s); g.fill(); g.stroke();
   const flight = p => { g.beginPath(); for (let i = 0; i < p.length; i += 3) g.lineTo(X(along(p[i], p[i + 1])), Y(p[i + 2])); g.stroke(); };
   if (spot?.twenty) { g.lineWidth = 1; for (const t of spot.twenty) { g.strokeStyle = t.end === "in" ? (dark ? "rgb(248 250 252 / .22)" : "rgb(15 23 42 / .22)") : "rgb(248 113 113 / .75)"; flight(t.path); } }
   if (spot?.path) { g.strokeStyle = ink; g.lineWidth = 2; if (spot.end !== "in") g.setLineDash([5, 4]); flight(spot.path); g.setLineDash([]); }

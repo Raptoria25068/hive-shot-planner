@@ -126,6 +126,24 @@ export function closestPass(c, solid, path, n, quick = true) {
   return gap > cap ? closestPass(c, solid, path, n, false) : best;
 }
 
+/* How far along the path, in steps, the ball first touches anything, or null if it never does. The closest
+   pass is no use for that: by then the ball is deep inside what it hit. */
+const piece = new Float64Array(6);
+export function firstTouch(c, path, n) {
+  const hits = (p, k) => c.solids.some(([, solid]) => closestPass(c, solid, p, k)?.gap < 0);
+  if (!hits(path, n)) return null;
+  // A path that hits something still does when it goes on longer, so halve down to the step, then within it.
+  let lo = 0, hi = n;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (hits(path, m)) hi = m; else lo = m; }
+  let clear = 0, touching = 1;
+  for (let i = 0; i < 10; i++) {
+    const f = (clear + touching) / 2;
+    for (let k = 0; k < 3; k++) { piece[k] = path[3 * lo + k]; piece[k + 3] = piece[k] + f * (path[3 * lo + 3 + k] - piece[k]); }
+    if (hits(piece, 1)) touching = f; else clear = f;
+  }
+  return lo + clear;
+}
+
 /* ---------- after a hit ---------- */
 /* One hit on a surface facing n. The ball keeps `e` of its speed into it. Friction works against the slip
    where they touch, so it changes speed along the surface and spin together: backspin checks the ball,
@@ -234,4 +252,22 @@ export function offSolids(c, b, e) {
     b.p[0] -= d * n0; b.p[1] -= d * n1; b.p[2] -= d * n2;
     bounce(b, n0, n1, n2, c.r, e, c.mu);
   }
+}
+
+/* Bounces a ball off the robot, a box standing on the tiles. bot: { x, y, turn, half, top }. */
+export function offRobot(c, b, e, bot) {
+  const { p } = b, r = c.r, k = Math.cos(bot.turn), m = Math.sin(bot.turn), dx = p[0] - bot.x, dy = p[1] - bot.y;
+  const at = [dx * k + dy * m, dy * k - dx * m, p[2]], lim = v => Math.min(Math.max(v, -bot.half), bot.half);
+  const out = [at[0] - lim(at[0]), at[1] - lim(at[1]), Math.max(at[2] - bot.top, 0)], far = Math.hypot(...out);
+  if (far >= r) return;
+  let n, d = far - r;
+  if (far > 1e-9) n = out.map(v => v / far);
+  else {
+    // Its middle got in: out through the nearest side, or the top.
+    const deep = [bot.half - Math.abs(at[0]), bot.half - Math.abs(at[1]), bot.top - at[2]], i = deep.indexOf(Math.min(...deep));
+    n = [0, 0, 0]; n[i] = i < 2 ? Math.sign(at[i]) || 1 : 1; d = -deep[i] - r;
+  }
+  const n0 = n[0] * k - n[1] * m, n1 = n[0] * m + n[1] * k, n2 = n[2];
+  p[0] -= d * n0; p[1] -= d * n1; p[2] -= d * n2;
+  bounce(b, n0, n1, n2, r, e, c.mu);
 }

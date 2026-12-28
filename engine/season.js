@@ -30,6 +30,9 @@ export const KEEP_OUTS = [
   [48, 140.75, 7, 6.5], [140.75, 96, 6.5, 7], [96, 3.25, 7, 6.5], [3.25, 48, 6.5, 7],
 ];
 
+/* How tall the robot is taken to be, from how high its shooter is: just under the ball, and 18 in at most. */
+export const robotTop = launchH => Math.max(4, Math.min(launchH - 1, 18));
+
 /* Centers of the LOADING ZONES, 23 by 11 in (Figure 9-3). */
 export const LOADING = { red: [5.5, 108], blue: [138.5, 36] };
 
