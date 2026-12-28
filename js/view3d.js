@@ -5,7 +5,7 @@ import { FRAME, KEEP_OUTS, robotTop } from "../engine/index.js";
 import { prefs, state } from "./store.js";
 import { FIELDS, valueOf } from "./settings.js";
 
-let T = null, gl = null, scene = null, camera = null, world = null, stage = null, balls = [], raf = 0, slow = false, inside = false, geo = null, begun = 0, glide = null;
+let T = null, gl = null, scene = null, camera = null, world = null, stage = null, balls = [], raf = 0, slow = false, inside = false, geo = null, begun = 0, glide = null, home = null, turned = false, solid = [];
 const FAR = { turn: -2.2, lean: 1.05, r: 190 }, orbit = { ...FAR, at: [72, 72, 28] };
 
 const say = h("span", { class: "mute", style: "font-size:12px" });
@@ -48,6 +48,7 @@ function setup() {
   el.addEventListener("pointermove", e => {
     const was = fingers.get(e.pointerId);
     if (!was) return;
+    turned = true;
     if (fingers.size === 2) { const d = spread(); fingers.set(e.pointerId, [e.clientX, e.clientY]); zoom(d / Math.max(spread(), 1)); return; }
     orbit.turn -= (e.clientX - was[0]) * 0.008; orbit.lean = Math.min(Math.max(orbit.lean - (e.clientY - was[1]) * 0.006, 0.1), 1.52);
     fingers.set(e.pointerId, [e.clientX, e.clientY]); draw();
@@ -83,7 +84,7 @@ function makeBall(r) {
 }
 function build(geom, d, row) {
   if (world) { scene.remove(world); world.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); }
-  world = new T.Group(); scene.add(world);
+  world = new T.Group(); scene.add(world); solid = [];
   const dark = prefs.theme === "dark", red = 0xe11d48, blue = 0x3b5bfd, v = state.vals;
   const tile = new T.PlaneGeometry(23.7, 23.7);
   for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) add(tile, paint(dark ? 0x232733 : 0xd9dde3), 24 * i + 12, 24 * j + 12, 0);
@@ -93,9 +94,10 @@ function build(geom, d, row) {
   for (const c of geom.cells) {
     const color = c.hive === "red" ? red : blue, g = new T.BufferGeometry(), idx = [0, 1, 2, 0, 2, 3, 0, 3, 4], all = [...c.inner, ...c.outer], mid = [0, 1, 2].map(m => all.reduce((t, q) => t + q[m], 0) / all.length);
     for (let k = 0; k < 5; k++) { const m = (k + 1) % 5; idx.push(k, m, m + 5, k, m + 5, k + 5); }
-    // Placed by its middle, so the nearer CELL is painted over the farther one.
     g.setAttribute("position", new T.Float32BufferAttribute(all.flatMap(q => q.map((v, m) => v - mid[m])), 3)); g.setIndex(idx); g.computeVertexNormals();
-    add(g, paint(color, c.target ? 0.38 : 0.75, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }), ...mid).renderOrder = 1;
+    const panels = add(g, paint(color, c.target ? 0.38 : 1, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }), ...mid);
+    // Only the CELL you aim at is see-through, to watch the balls in it. The rest hide what's behind them.
+    panels.renderOrder = 1; if (!c.target) solid.push(panels);
     const rim = paint(color);
     for (const f of [c.outer, c.inner]) f.forEach((p, k) => tube(p, f[(k + 1) % 5], c.target && f === c.outer ? 0.5 : 0.25, rim));
   }
@@ -104,7 +106,7 @@ function build(geom, d, row) {
   for (const x of [49.5, 94.5]) tube([x, 52.5, 1], [x, 91.5, 1], 1, steel);
   const s = valueOf(FIELDS.robotSize, v), t = robotTop(valueOf(FIELDS.launchH, v)), bot = add(new T.BoxGeometry(s, s, t - 1.5), paint(0x3b82f6, 0.45), state.spot.x, state.spot.y, t / 2 + 0.75);
   bot.rotation.z = (d?.heading ?? 90) * Math.PI / 180; bot.renderOrder = 1;
-  // Shots are painted before the CELLS and keep their depth, so a CELL covers only the ones behind it.
+  // Painted before the see-through CELL and keeping their depth, so it covers only the shots behind it.
   const trace = (p, r, material) => { material.depthWrite = true; const pts = []; for (let i = 0; i < p.length; i += 3) pts.push(point(p.slice(i, i + 3))); if (pts.length > 1) add(new T.TubeGeometry(new T.CatmullRomCurve3(pts), pts.length, r, 6), material); return pts; };
   for (const q of d?.twenty || []) trace(q.path, 0.12, paint(q.end === "in" ? (dark ? 0xf8fafc : 0x334155) : 0xf87171, 0.4));
   balls = [];
@@ -115,18 +117,35 @@ function build(geom, d, row) {
     trace(on, 0.14, paint(0xf59e0b, 0.55));
     balls = row.balls.map(b => ({ ...b, last: b.at.length / 6 - 1, seen: 0, mesh: makeBall(r) }));
   }
-  geo = geom; aim(true);
+  geo = geom; home = clearest(d?.path); aim(true);
+}
+const eye = ({ at: [x, y, z], r, lean, turn }) => new T.Vector3(x + r * Math.sin(lean) * Math.cos(turn), y + r * Math.sin(lean) * Math.sin(turn), z + r * Math.cos(lean));
+/* The view closest to the usual one that keeps the shot out from behind the other CELLS. */
+function clearest(path) {
+  const at = [(state.spot.x + geo.mouth[0]) / 2, (state.spot.y + geo.mouth[1]) / 2, 28], usual = { ...FAR, at };
+  if (!path) return usual;
+  const pts = [], ray = new T.Raycaster();
+  for (let i = 0; i < path.length; i += 9) pts.push(point(path.slice(i, i + 3)));
+  world.updateMatrixWorld(true);
+  let best = usual, least = Infinity;
+  for (const lean of [FAR.lean, 0.8, 0.55, 0.3]) for (let k = -4; k <= 4; k++) {
+    const view = { ...usual, lean, turn: FAR.turn + k * 0.4 }, from = eye(view);
+    const hidden = pts.filter(p => { const to = p.clone().sub(from); ray.far = to.length(); ray.set(from, to.normalize()); return ray.intersectObjects(solid).length; }).length;
+    const cost = hidden / pts.length + 0.01 * Math.abs(k) + 0.05 * (FAR.lean - lean);
+    if (cost < least) { least = cost; best = view; }
+  }
+  return best;
 }
 /* Turns the camera to the whole shot, or in through the CELL's mouth. A new shot keeps the way it was turned. */
 function aim(keep) {
-  const to = { ...FAR, at: [(state.spot.x + geo.mouth[0]) / 2, (state.spot.y + geo.mouth[1]) / 2, 28] };
+  const to = { ...home };
   if (inside) {
     const c = geo.cells.find(q => q.target), mid = f => [0, 1, 2].map(m => f.reduce((t, p) => t + p[m], 0) / f.length), a = mid(c.inner), b = mid(c.outer);
     // From the side the balls don't come from, so they don't fly through the picture.
     const face = Math.atan2(b[1] - a[1], b[0] - a[0]), side = Math.sin(Math.atan2(state.spot.y - b[1], state.spot.x - b[0]) - face);
     Object.assign(to, { turn: face + (side < -0.1 ? 0.75 : -0.75), lean: 1, r: 58, at: a.map((q, m) => (q + b[m]) / 2) });
   }
-  if (keep) { glide = null; orbit.at = to.at; return; }
+  if (keep) { glide = null; if (turned) orbit.at = to.at; else Object.assign(orbit, to); return; }
   to.turn += 2 * Math.PI * Math.round((orbit.turn - to.turn) / (2 * Math.PI));
   glide = { from: { ...orbit }, to, t0: performance.now() };
 }
@@ -170,7 +189,6 @@ function run() {
 }
 function draw() {
   if (!gl) return;
-  const [x, y, z] = orbit.at, { r, lean, turn } = orbit, across = r * Math.sin(lean);
-  camera.position.set(x + across * Math.cos(turn), y + across * Math.sin(turn), z + r * Math.cos(lean)); camera.lookAt(x, y, z);
+  camera.position.copy(eye(orbit)); camera.lookAt(...orbit.at);
   gl.render(scene, camera);
 }
