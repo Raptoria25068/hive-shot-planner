@@ -44,5 +44,14 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <noscript>The planner needs JavaScript.</noscript>
 <script type="module" src="js/app.js"></script>
+<script>
+// Counts visits to our own page. Copies and forks count nothing.
+if (location.hostname === "raptoria25068.github.io") {
+  const s = document.createElement("script");
+  s.src = "https://static.cloudflareinsights.com/beacon.min.js";
+  s.dataset.cfBeacon = '{"token": "064af21981c8431e83d07e3c43811677"}';
+  document.body.append(s);
+}
+</script>
 </body>
 </html>

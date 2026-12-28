@@ -45,6 +45,10 @@ python3 -m http.server 8000
 
 Then open http://localhost:8000/. Opening `index.html` straight from disk doesn't work, because browsers block web workers there.
 
+## Visit counts
+
+Our page counts visits with Cloudflare Web Analytics. It uses no cookies and never gets your plan or settings. Copies you run yourself count nothing.
+
 ## Tests
 
 With Node.js 22 or newer:
